@@ -25,8 +25,7 @@ class HistoryWriter:
         try:
             self._queue.put_nowait((operation, args))
         except asyncio.QueueFull:
-            self._record_loss()
-            logger.error("Storage is too slow, a write was dropped")
+            self._record_loss("Storage is too slow, writes are being dropped")
 
     def start(self) -> None:
         if self._task is None:
@@ -52,14 +51,21 @@ class HistoryWriter:
             operation, args = await self._queue.get()
             try:
                 await asyncio.to_thread(operation, *args)
-                self.is_healthy = True
+                self._record_success()
             except Exception:
                 # One bad write must not stop the ones after it.
-                self._record_loss()
-                logger.exception("A write to storage failed")
+                self._record_loss("Writing to storage failed", exc_info=True)
             finally:
                 self._queue.task_done()
 
-    def _record_loss(self) -> None:
+    def _record_success(self) -> None:
+        if not self.is_healthy:
+            logger.info("Storage works again, %d writes were lost", self.lost_writes)
+        self.is_healthy = True
+
+    def _record_loss(self, message: str, exc_info: bool = False) -> None:
+        if self.is_healthy:
+            # Only the first failure is logged, or an outage would flood the log.
+            logger.error(message, exc_info=exc_info)
         self.is_healthy = False
         self.lost_writes += 1

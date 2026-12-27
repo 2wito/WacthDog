@@ -127,10 +127,12 @@ Reason in `FIXED_TIME`: an active emergency cause wins, in spec order; otherwise
 
 **Files:** Create `app/shared/database.py`, `adapters/sqlite_repo.py` in each module, `tests/integration/test_sqlite.py`
 
-**Produces:** `Database(path: str)` with WAL, foreign keys, schema creation and a lock around one shared connection; `Sqlite*Repository` for each port. `sqlite3.Error` becomes `StorageUnavailable`.
+**Produces:** `Database(path: str)` with WAL, a versioned schema (no foreign keys: history outlives sensors) and a lock around one shared connection; `Sqlite*Repository` for each port. `sqlite3.Error` becomes `StorageUnavailable`.
 
 - [ ] Tests: sensors and history survive closing and reopening the file; timestamps return UTC-aware; duplicate id raises `SensorAlreadyExists`; `delete_before` removes only older heartbeats; closed DB raises `StorageUnavailable`; deleting a sensor keeps its history
 - [ ] Implement
+
+**As built:** `AlertService.load(sensor_ids)` runs after `TelemetryService.load()`. The clock check at startup uses the later of `last_recorded_at()` from the heartbeat and decision repositories, so no repository reads another module's tables. `JunctionService.history(limit)` accepts 1 to 1000. Limits on metrics and sensor type are in `telemetry/domain.py`.
 
 ### Task 7: REST API
 

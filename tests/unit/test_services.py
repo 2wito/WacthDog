@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -93,8 +94,8 @@ class System:
         )
 
     async def __aenter__(self):
-        await self.alerts.load()
         await self.telemetry.load()
+        await self.alerts.load({sensor.id for sensor in self.telemetry.sensors()})
         self.writer.start()
         return self
 
@@ -223,10 +224,43 @@ def test_sensor_id_must_be_safe_in_a_url(sensor_id):
         Sensor(sensor_id, "camera")
 
 
-@pytest.mark.parametrize("sensor_type", ["", "  ", "x" * 65])
+@pytest.mark.parametrize("sensor_type", ["", "  ", "x" * 65, "a\nb", "\ud800"])
 def test_sensor_type_is_required(sensor_type):
     with pytest.raises(ValueError):
         Sensor("cam-1", sensor_type)
+
+
+@pytest.mark.parametrize("operation", ["register", "remove"])
+def test_cancelled_request_does_not_leave_storage_and_memory_apart(operation):
+    @scenario
+    async def body(system):
+        if operation == "remove":
+            await system.telemetry.register(CAMERA)
+        started, release = threading.Event(), threading.Event()
+        name = "add" if operation == "register" else "remove"
+        original = getattr(system.repos.sensors, name)
+
+        def slow(argument):
+            started.set()
+            release.wait(5)
+            original(argument)
+
+        setattr(system.repos.sensors, name, slow)
+        argument = CAMERA if operation == "register" else "cam-1"
+        request = asyncio.create_task(getattr(system.telemetry, operation)(argument))
+        while not started.is_set():
+            await asyncio.sleep(0)
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+        release.set()
+
+        # Waits its turn behind the cancelled request.
+        await system.telemetry.register(Sensor("cam-2", "camera"))
+        ids = [sensor.id for sensor in system.telemetry.sensors()]
+        assert ids == [sensor.id for sensor in system.repos.sensors.rows]
+        assert set(system.health.evaluate()) == set(ids)
+
+    body()
 
 
 # --- Heartbeats ---
@@ -254,6 +288,12 @@ async def test_heartbeat_uses_server_time_not_sensor_time(system):
         {"sent_at": datetime(2026, 1, 1)},
         {"sent_at": datetime.min.replace(tzinfo=timezone(timedelta(hours=2)))},
         {"metrics": {"t": float("nan")}},
+        {"metrics": {"t": 10**400}},
+        {"metrics": {"t": "hot"}},
+        {"metrics": {"t": True}},
+        {"metrics": {"": 1}},
+        {"metrics": {"x" * 65: 1}},
+        {"metrics": {str(i): 1 for i in range(51)}},
     ],
 )
 def test_invalid_heartbeat_changes_nothing(bad):
@@ -326,6 +366,22 @@ async def test_acknowledging_an_alert_that_just_resolved_is_harmless(system):
         system.alerts.acknowledge("missing")
 
 
+def test_alert_of_a_removed_sensor_is_closed_at_startup():
+    async def main():
+        repositories = Repositories()
+        async with System(repositories) as before:
+            await before.telemetry.register(CAMERA)
+            before.telemetry.ingest("cam-1", FAULT)
+        # The sensor was removed, but the write that closed its alert was lost.
+        repositories.sensors.rows.clear()
+
+        async with System(repositories) as after:
+            assert after.alerts.open_alerts() == []
+        assert repositories.alerts.list_open() == []
+
+    asyncio.run(main())
+
+
 # --- Junction ---
 
 
@@ -380,6 +436,16 @@ async def test_only_mode_changes_are_recorded(system):
     assert history[0].decided_at > history[1].decided_at
     states = [change.state for change in system.repos.transitions.rows]
     assert states == [SensorState.ONLINE, SensorState.STALE]
+
+
+@pytest.mark.parametrize("limit", [0, -1, 1001, 2**70])
+def test_history_limit_is_bounded(limit):
+    @scenario
+    async def body(system):
+        with pytest.raises(ValueError):
+            await system.junction.history(limit)
+
+    body()
 
 
 # --- Storage outage ---

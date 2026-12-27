@@ -1,4 +1,5 @@
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -7,6 +8,8 @@ from app.shared.validation import require_finite
 
 SENSOR_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
 MAX_TYPE_LENGTH = 64
+MAX_METRICS = 50
+MAX_METRIC_NAME_LENGTH = 64
 
 
 class SensorAlreadyExists(Exception):
@@ -33,8 +36,10 @@ class Sensor:
         # The id is part of the URL, so only safe characters are allowed.
         if not re.fullmatch(SENSOR_ID_PATTERN, self.id):
             raise ValueError("sensor id must match " + SENSOR_ID_PATTERN)
-        if not self.type.strip() or len(self.type) > MAX_TYPE_LENGTH:
-            raise ValueError(f"sensor type must have 1 to {MAX_TYPE_LENGTH} characters")
+        if not self.type.strip() or not self.type.isprintable():
+            raise ValueError("sensor type must be visible text")
+        if len(self.type) > MAX_TYPE_LENGTH:
+            raise ValueError(f"sensor type is longer than {MAX_TYPE_LENGTH}")
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,13 @@ def to_utc(time: datetime) -> datetime:
         raise ValueError("time is out of range") from error
 
 
-def check_metrics(metrics: dict[str, float]) -> dict[str, float]:
+def check_metrics(metrics: Mapping[str, float]) -> dict[str, float]:
+    if len(metrics) > MAX_METRICS:
+        raise ValueError(f"at most {MAX_METRICS} metrics are allowed")
     for name, value in metrics.items():
-        require_finite(value, name)
+        if not 1 <= len(name) <= MAX_METRIC_NAME_LENGTH:
+            raise ValueError("metric name is empty or too long")
+        if isinstance(value, bool):
+            raise ValueError(f"metric {name} must be a number")
+        require_finite(value, f"metric {name}")
     return dict(metrics)

@@ -12,6 +12,8 @@ from app.modules.junction.ports import DecisionRepository, SensorViewSource
 from app.shared.clock import Clock
 from app.shared.history_writer import HistoryWriter
 
+MAX_HISTORY = 1000
+
 
 class JunctionService:
     def __init__(
@@ -65,6 +67,8 @@ class JunctionService:
         )
 
     async def history(self, limit: int) -> list[DecisionRecord]:
+        if not 1 <= limit <= MAX_HISTORY:
+            raise ValueError(f"limit must be between 1 and {MAX_HISTORY}")
         return await asyncio.to_thread(self._repository.list_recent, limit)
 
     def _safe_decision(self, reason: Reason) -> CurrentDecision:

@@ -37,6 +37,21 @@ def test_failure_is_reported_and_later_writes_continue():
     assert asyncio.run(scenario()) == ["after"]
 
 
+def test_long_outage_is_logged_once_and_recovery_too(caplog):
+    caplog.set_level("INFO")
+
+    async def scenario():
+        writer = HistoryWriter()
+        writer.start()
+        for _ in range(100):
+            writer.submit(lambda: 1 / 0)
+        writer.submit(lambda: None)
+        await writer.stop()
+
+    asyncio.run(scenario())
+    assert [record.levelname for record in caplog.records] == ["ERROR", "INFO"]
+
+
 def test_hung_storage_blocks_neither_callers_nor_shutdown():
     async def scenario():
         release = threading.Event()

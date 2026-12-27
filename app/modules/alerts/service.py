@@ -1,5 +1,6 @@
 import asyncio
 from collections import deque
+from collections.abc import Collection
 
 from app.modules.alerts.domain import Alert, AlertBook, AlertNotFound
 from app.modules.alerts.ports import AlertRepository
@@ -25,10 +26,16 @@ class AlertService:
         self._book = AlertBook(clear_after_s)
         self._resolved: deque[Alert] = deque(maxlen=RECENTLY_RESOLVED)
 
-    async def load(self) -> None:
-        """Restore open alerts. Call once, before heartbeats arrive."""
+    async def load(self, sensor_ids: Collection[str]) -> None:
+        """Restore open alerts. Call once, before heartbeats arrive.
+
+        Alerts of sensors that no longer exist are closed, since no heartbeat
+        would ever resolve them.
+        """
         open_alerts = await asyncio.to_thread(self._repository.list_open)
         self._book = AlertBook(self._clear_after_s, open_alerts)
+        for sensor_id in {alert.sensor_id for alert in open_alerts} - set(sensor_ids):
+            self.forget(sensor_id)
 
     def observe(self, sensor_id: str, fault: Fault | None, now: float) -> None:
         at = self._clock.utc_now()

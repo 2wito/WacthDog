@@ -46,8 +46,6 @@ class HealthService:
             previous = self._states[sensor_id]
             if state is not previous:
                 self._states[sensor_id] = state
-                change = StateChange(
-                    sensor_id, previous, state, self._clock.utc_now()
-                )
+                change = StateChange(sensor_id, previous, state, self._clock.utc_now())
                 self._writer.submit(self._transitions.add, change)
         return dict(self._states)

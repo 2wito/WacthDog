@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="WATCHDOG_", frozen=True)
 
+    database_path: str = Field(default="watchdog.db", min_length=1)
+
     evaluation_interval_s: Seconds = 1.0
     stale_after_s: Seconds = 5.0
     flap_window_s: Seconds = 60.0

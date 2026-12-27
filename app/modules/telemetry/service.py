@@ -56,13 +56,21 @@ class TelemetryService:
             self._activate(sensor)
 
     async def register(self, sensor: Sensor) -> None:
+        # Shielded: a cancelled request must not leave a sensor that is stored
+        # but not monitored.
+        await asyncio.shield(self._register(sensor))
+
+    async def remove(self, sensor_id: str) -> None:
+        await asyncio.shield(self._remove(sensor_id))
+
+    async def _register(self, sensor: Sensor) -> None:
         async with self._registry_lock:
             if sensor.id in self._sensors:
                 raise SensorAlreadyExists(sensor.id)
             await asyncio.to_thread(self._sensor_repository.add, sensor)
             self._activate(sensor)
 
-    async def remove(self, sensor_id: str) -> None:
+    async def _remove(self, sensor_id: str) -> None:
         async with self._registry_lock:
             self._require_registered(sensor_id)
             await asyncio.to_thread(self._sensor_repository.remove, sensor_id)
@@ -87,21 +95,24 @@ class TelemetryService:
             received_at=self._clock.utc_now(),
             fault=resolve_fault(status, fault_code, fault_message),
             sent_at=to_utc(sent_at) if sent_at else None,
-            metrics=check_metrics(dict(metrics or {})),
+            metrics=check_metrics(metrics or {}),
         )
-        now = self._clock.monotonic()
-        wait = self._limiter.try_acquire(sensor_id, now)
-        if wait > 0:
-            raise RateLimited(wait)
-
-        effective = ReportedStatus.FAULT if heartbeat.fault else ReportedStatus.OK
-        if self._health.record_heartbeat(sensor_id, effective, now):
-            self._faults.observe(sensor_id, heartbeat.fault, now)
+        self._apply(heartbeat, self._clock.monotonic())
         self._writer.submit(self._heartbeat_repository.add, heartbeat)
         return heartbeat
 
     def sensors(self) -> list[Sensor]:
         return list(self._sensors.values())
+
+    def _apply(self, heartbeat: Heartbeat, now: float) -> None:
+        """Update live state, unless the sensor sends too often."""
+        sensor_id = heartbeat.sensor_id
+        wait = self._limiter.try_acquire(sensor_id, now)
+        if wait > 0:
+            raise RateLimited(wait)
+        status = ReportedStatus.FAULT if heartbeat.fault else ReportedStatus.OK
+        if self._health.record_heartbeat(sensor_id, status, now):
+            self._faults.observe(sensor_id, heartbeat.fault, now)
 
     def _activate(self, sensor: Sensor) -> None:
         self._sensors[sensor.id] = sensor

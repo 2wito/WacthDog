@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Protocol
 
 from app.modules.telemetry.domain import Heartbeat, Sensor
@@ -14,6 +15,14 @@ class SensorRepository(Protocol):
 
 class HeartbeatRepository(Protocol):
     def add(self, heartbeat: Heartbeat) -> None: ...
+
+    def delete_before(self, cutoff: datetime) -> int:
+        """Return how many heartbeats were deleted."""
+        ...
+
+    def last_recorded_at(self) -> datetime | None:
+        """Time of the newest row, to check the clock at startup."""
+        ...
 
 
 class HealthTracker(Protocol):

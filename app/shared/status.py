@@ -53,5 +53,6 @@ def resolve_fault(
 
 def _clean(text: str) -> str:
     """Drop control characters and limit length; the text will be displayed."""
+    text = text[: MAX_FAULT_MESSAGE_LENGTH * 10]  # Bounds the work below.
     printable = "".join(c for c in text if c.isprintable() or c.isspace())
     return " ".join(printable.split())[:MAX_FAULT_MESSAGE_LENGTH]
