@@ -23,12 +23,24 @@ class Settings(BaseSettings):
     decision_valid_for_s: Seconds = 3.0
     clock_jump_threshold_s: Seconds = 2.0
     heartbeat_retention_days: PositiveInt = 7
+    fault_clear_after_s: Seconds = 60.0
+    rate_limit_heartbeats: PositiveInt = 10
+    rate_limit_window_s: Seconds = 1.0
 
     @model_validator(mode="after")
-    def _decision_outlives_evaluation(self) -> Self:
+    def _values_work_together(self) -> Self:
         # Otherwise every decision would expire before the next one arrives.
         if self.decision_valid_for_s <= self.evaluation_interval_s:
             raise ValueError(
                 "decision_valid_for_s must be greater than evaluation_interval_s"
             )
+        # Otherwise the junction could qualify for both modes at once.
+        if self.recovery_healthy_ratio <= 1 - self.emergency_unhealthy_ratio:
+            raise ValueError(
+                "recovery_healthy_ratio must be greater than "
+                "1 - emergency_unhealthy_ratio"
+            )
+        # Otherwise a rate-limited sensor could wait long enough to go stale.
+        if self.rate_limit_window_s >= self.stale_after_s:
+            raise ValueError("rate_limit_window_s must be less than stale_after_s")
         return self

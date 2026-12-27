@@ -69,6 +69,18 @@ Run tests with `.venv\Scripts\python -m pytest`. Each task: write the listed tes
 - [ ] Tests: never heard is `UNKNOWN`; exactly 5.0 s is `ONLINE`, 5.1 s is `STALE`; first heartbeat is not a transition; two gaps give 4 transitions and `FLAPPING`; same result with and without `evaluate` calls during the gaps; leaves `FLAPPING` when the window clears; fresh `FAULT` is `FAULTY`, old `FAULT` is `STALE`; next `OK` clears `FAULTY`
 - [ ] Implement: a disconnect is stamped `last_seen + stale_after_s`, once per gap
 
+### Task 3b: Edge cases, alerts and rate limit
+
+**Files:** `app/shared/validation.py`, `app/shared/sliding_window.py`, `app/shared/status.py`, `app/modules/alerts/domain.py`, `app/modules/telemetry/rate_limit.py`, and their unit tests
+
+**Produces:**
+- `Fault(code: FaultCode, message: str)`, `resolve_fault(status, code: str | None, message: str | None) -> Fault | None`
+- `SensorHealth.record_heartbeat(...) -> bool`: `False` means a newer heartbeat was already recorded
+- `Alert` with `needs_attention`; `AlertBook(clear_after_s, open_alerts=())`: `observe(sensor_id, fault, now, at) -> list[Alert]`, `acknowledge(alert_id, at) -> Alert`, `forget(sensor_id, at) -> list[Alert]`, `open_alerts()`; `AlertNotFound`
+- `HeartbeatRateLimiter(limit, window_s)`: `try_acquire(sensor_id, now) -> float` (seconds to wait, 0 if allowed), `forget(sensor_id)`
+
+- [x] Tests and implementation
+
 ### Task 4: Junction domain
 
 **Files:** Create `app/modules/junction/domain.py`, `tests/unit/test_junction_domain.py`
@@ -98,6 +110,10 @@ Reason in `FIXED_TIME`: an active emergency cause wins, in spec order; otherwise
 - `JunctionService`: `async evaluate() -> Decision`, `current() -> Decision`, `async history(limit) -> list`
 
 - [ ] Tests: register, duplicate, remove, unknown sensor; `load()` restores sensors as `UNKNOWN`; heartbeat storage failure still updates health; registration storage failure leaves memory unchanged; decision is stored only when mode changes and a storage failure does not block it; `current()` returns `WATCHDOG_STALLED` after more than 3 s without `evaluate()`; both Task 5 Review Focus lines
+- [ ] Tests for alerts: `ingest` passes `resolve_fault` output to health (as status) and to `AlertBook`; a heartbeat rejected by health is not passed to alerts; acknowledging leaves the sensor `FAULTY`; acknowledging an alert that was just resolved returns it unchanged from storage; a storage failure does not lose an in-memory acknowledgement; removing a sensor clears its alerts and rate limit
+- [ ] Tests for rate limit: unknown sensor is checked first; excess raises `RateLimited(retry_after_s)`
+- [ ] Also add `AlertService` and `AlertRepository.save/list_open/get`
+- [ ] No `await` between reading the clock and updating live state, so a heartbeat and an evaluation cannot interleave
 - [ ] Implement: repository writes run through `asyncio.to_thread`; an `asyncio.Lock` covers register and remove
 
 ### Task 6: SQLite adapters
@@ -115,7 +131,7 @@ Reason in `FIXED_TIME`: an active emergency cause wins, in spec order; otherwise
 
 **Produces:** the endpoints in spec section 8; `Container(settings: Settings, clock: Clock)` with the services and `async start()/stop()`; `create_app(settings=None, clock=None)`.
 
-- [ ] Tests: status codes 201, 202, 204, 404, 409, 422 and 503; naive `sent_at` rejected, `+02:00` stored as UTC; decision response has `mode`, `reason`, `unhealthy_sensor_ids`, `decided_at`, `valid_for_seconds`; the three Task 7 Review Focus lines
+- [ ] Tests: status codes 201, 202, 204, 404, 409, 422 and 503; naive `sent_at` rejected, `+02:00` stored as UTC; decision response has `mode`, `reason`, `unhealthy_sensor_ids`, `decided_at`, `valid_for_seconds`; the three Task 7 Review Focus lines; 429 has `Retry-After`; alerts can be listed and acknowledged, also twice; every endpoint is `async def` (a sync one would run in a thread and race with live state); every endpoint has a response model
 - [ ] Implement
 
 ### Task 8: Watchdog loop
