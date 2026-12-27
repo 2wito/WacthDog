@@ -45,6 +45,9 @@ def break_storage(client):
 ADMIN_ROUTES = [
     ("POST", "/api/v1/sensors"),
     ("DELETE", "/api/v1/sensors/cam-1"),
+    ("PATCH", "/api/v1/sensors/cam-1"),
+    ("PATCH", "/api/v1/settings"),
+    ("DELETE", "/api/v1/settings"),
     ("POST", "/api/v1/alerts/a1/acknowledge"),
 ]
 READ_ROUTES = [
@@ -52,6 +55,9 @@ READ_ROUTES = [
     ("GET", "/api/v1/alerts"),
     ("GET", "/api/v1/junction/decision"),
     ("GET", "/api/v1/junction/decisions"),
+    ("GET", "/api/v1/events"),
+    ("GET", "/api/v1/events/sensor-ids"),
+    ("GET", "/api/v1/settings"),
 ]
 
 
@@ -130,13 +136,14 @@ def test_health_is_public(client):
 def test_register_and_remove(client):
     created = client.post("/api/v1/sensors", json=CAMERA, headers=ADMIN)
     assert created.status_code == 201
-    assert created.json() == CAMERA
+    assert created.json() == CAMERA | {"name": "cam-1"}
     duplicate = client.post("/api/v1/sensors", json=CAMERA, headers=ADMIN)
     assert duplicate.status_code == 409
 
     [health] = client.get("/api/v1/sensors/health", headers=ADMIN).json()
     assert health == {
         "sensor_id": "cam-1",
+        "name": "cam-1",
         "type": "camera",
         "is_critical": True,
         "state": "UNKNOWN",
@@ -354,9 +361,11 @@ def test_restart_keeps_sensors_and_acknowledgements(tmp_path):
 def test_all_endpoints_run_on_the_event_loop():
     """A sync endpoint would run in a thread and race with live state."""
     from app.modules.alerts.adapters import api as alerts
+    from app.modules.events.adapters import api as events
     from app.modules.health.adapters import api as health
     from app.modules.junction.adapters import api as junction
     from app.modules.telemetry.adapters import api as telemetry
+    from app.modules.thresholds.adapters import api as thresholds
     from app.shared.api_security import ApiKeys
 
     keys = ApiKeys(ADMIN_KEY, SENSOR_KEY)
@@ -365,10 +374,12 @@ def test_all_endpoints_run_on_the_event_loop():
         health.create_router(None, None, keys),
         alerts.create_router(None, keys),
         junction.create_router(None, keys),
+        events.create_router(None, keys),
+        thresholds.create_router(None, keys),
     ]
     routes = [r for router in routers for r in router.routes if isinstance(r, APIRoute)]
 
-    assert len(routes) == 8
+    assert len(routes) == 14
     for route in routes:
         assert inspect.iscoroutinefunction(route.endpoint), route.path
         for dependency in route.dependant.dependencies:

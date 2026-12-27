@@ -31,6 +31,7 @@ from tests.fakes import (
     FakeAlertRepository,
     FakeClock,
     FakeDecisionRepository,
+    FakeEvents,
     FakeSensorRepository,
     FakeStorage,
 )
@@ -61,13 +62,17 @@ class System:
         self.repos = repositories
         self.clock = FakeClock(START)
         self.writer = HistoryWriter()
+        self.events = FakeEvents()
         self.health = HealthService(
             HealthPolicy(stale_after_s=5, flap_window_s=60, flap_transitions=4),
             self.clock,
             repositories.transitions,
             self.writer,
+            self.events,
         )
-        self.alerts = AlertService(60, self.clock, repositories.alerts, self.writer)
+        self.alerts = AlertService(
+            60, self.clock, repositories.alerts, self.writer, self.events
+        )
         self.telemetry = TelemetryService(
             self.clock,
             repositories.sensors,
@@ -76,6 +81,7 @@ class System:
             self.health,
             self.alerts,
             HeartbeatRateLimiter(limit=3, window_s=1),
+            self.events,
         )
         self.junction = JunctionService(
             JunctionController(
@@ -91,6 +97,7 @@ class System:
             repositories.decisions,
             self.writer,
             valid_for_s=3,
+            events=self.events,
         )
 
     async def __aenter__(self):

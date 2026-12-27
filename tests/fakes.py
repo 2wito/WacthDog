@@ -43,7 +43,24 @@ class FakeStorage:
         self.rows.append(row)
 
 
+class FakeEvents:
+    """Remembers (type, sensor id, details) of every recorded event."""
+
+    def __init__(self) -> None:
+        self.recorded: list = []
+
+    def record(self, type, sensor_id=None, /, **details) -> None:
+        self.recorded.append((type, sensor_id, details))
+
+    def types(self) -> list[str]:
+        return [type for type, _, _ in self.recorded]
+
+
 class FakeSensorRepository(FakeStorage):
+    def update(self, sensor) -> None:
+        self._check()
+        self.rows = [sensor if row.id == sensor.id else row for row in self.rows]
+
     def remove(self, sensor_id: str) -> None:
         self._check()
         self.rows = [row for row in self.rows if row.id != sensor_id]

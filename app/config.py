@@ -47,11 +47,13 @@ class Settings(BaseSettings):
     flap_window_s: Seconds = 60.0
     flap_transitions: PositiveInt = 4
     emergency_unhealthy_ratio: Ratio = 0.5
+    emergency_unhealthy_count: PositiveInt | None = None
     recovery_healthy_ratio: Ratio = 0.7
     recovery_hold_s: Seconds = 60.0
     decision_valid_for_s: Seconds = 3.0
     clock_jump_threshold_s: Seconds = 2.0
     heartbeat_retention_days: PositiveInt = 7
+    event_retention_days: PositiveInt = 90
     fault_clear_after_s: Seconds = 60.0
     rate_limit_heartbeats: PositiveInt = 10
     rate_limit_window_s: Seconds = 1.0

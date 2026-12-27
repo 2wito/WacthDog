@@ -28,7 +28,12 @@
         <p id="login-error" class="error" role="alert"></p>
       </form>
 
-      <div id="dashboard" class="dashboard" hidden>
+      <div id="dashboard" hidden>
+        <nav class="tabs" aria-label="ראשי">
+          <a id="tab-monitor" href="#monitor">ניטור</a>
+          <a id="tab-log" href="#log">יומן אירועים</a>
+          <a id="tab-settings" href="#settings">הגדרות</a>
+        </nav>
         <div class="messages">
           <p id="storage-warning" class="warning" hidden>
             ההיסטוריה לא נשמרת כרגע. ההחלטות ממשיכות, אבל צריך לבדוק את הדיסק בשרת.
@@ -36,6 +41,7 @@
           <p id="notice" class="notice" role="status"></p>
         </div>
 
+        <div id="view-monitor" class="dashboard">
         <section class="alerts-area" aria-labelledby="alerts-title">
           <h2 id="alerts-title">התראות לטיפול</h2>
           <div id="alerts" class="alerts" role="alert"></div>
@@ -79,10 +85,13 @@
           <details class="add-area">
             <summary>רישום חיישן חדש</summary>
             <form id="add" class="add">
-              <label for="add-id">שם</label>
+              <label for="add-id">מזהה, שאליו המכשיר משדר</label>
               <input id="add-id" required maxlength="64" dir="ltr" autocomplete="off"
                 pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="cam-north"
                 title="אותיות באנגלית, ספרות, נקודה, מקף וקו תחתון">
+              <label for="add-name">שם לתצוגה (לא חובה)</label>
+              <input id="add-name" maxlength="64" autocomplete="off"
+                placeholder="מצלמה צפונית">
               <label for="add-type">סוג</label>
               <input id="add-type" required maxlength="64" autocomplete="off"
                 list="known-types" placeholder="מצלמה">
@@ -101,7 +110,142 @@
           </p>
           <button id="logout" type="button" class="quiet">יציאה</button>
         </aside>
+        </div>
+
+        <section id="view-log" class="log" aria-labelledby="log-title" hidden>
+          <h2 id="log-title">יומן אירועים</h2>
+          <div class="tools">
+            <label>
+              זמן
+              <select id="log-range">
+                <option value="1">השעה האחרונה</option>
+                <option value="24" selected>24 השעות האחרונות</option>
+                <option value="168">7 הימים האחרונים</option>
+                <option value="ALL">כל הזמן</option>
+                <option value="CUSTOM">טווח אחר</option>
+              </select>
+            </label>
+            <label>
+              סוג האירוע
+              <select id="log-type"><option value="">כל הסוגים</option></select>
+            </label>
+            <label>
+              חיישן
+              <select id="log-sensor"><option value="">כל החיישנים</option></select>
+            </label>
+            <button id="log-clear" type="button" class="quiet">ניקוי הסינון</button>
+          </div>
+          <div id="log-custom" class="tools" hidden>
+            <label>מתאריך <input id="log-since" type="datetime-local"></label>
+            <label>עד תאריך <input id="log-until" type="datetime-local"></label>
+          </div>
+          <p id="log-error" class="error" role="alert"></p>
+          <table id="log-table" class="log-table">
+            <thead>
+              <tr>
+                <th scope="col">שעה</th>
+                <th scope="col">אירוע</th>
+                <th scope="col">חיישן</th>
+                <th scope="col">מה קרה</th>
+              </tr>
+            </thead>
+            <tbody id="log-rows"></tbody>
+          </table>
+          <p id="log-empty" class="empty" hidden>
+            אין אירועים שמתאימים לסינון. נסו טווח זמן רחב יותר.
+          </p>
+          <button id="log-more" type="button" hidden>טעינת אירועים ישנים יותר</button>
+        </section>
+
+        <section id="view-settings" class="settings" aria-labelledby="settings-title" hidden>
+          <h2 id="settings-title">הגדרות תקינות</h2>
+          <p class="hint">השינויים פועלים מיד, ונשמרים גם אחרי הפעלה מחדש.</p>
+          <form id="settings-form">
+            <fieldset>
+              <legend>מתי חיישן נחשב לא תקין</legend>
+              <p>
+                <label for="stale_after_s">שותק: שניות בלי שידור</label>
+                <input id="stale_after_s" type="number" step="any" required dir="ltr">
+              </p>
+              <p>
+                <label for="flap_transitions">מתנדנד: מספר ניתוקים וחיבורים</label>
+                <input id="flap_transitions" type="number" step="1" required dir="ltr">
+              </p>
+              <p>
+                <label for="flap_window_s">בתוך כמה שניות סופרים אותם</label>
+                <input id="flap_window_s" type="number" step="any" required dir="ltr">
+              </p>
+            </fieldset>
+            <fieldset>
+              <legend>מתי הצומת עובר למצב חירום</legend>
+              <p class="hint">
+                חיישן קריטי לא תקין תמיד מעביר לחירום. קובעים מי קריטי בעריכת החיישן.
+                בנוסף, מספיק שאחד מהתנאים האלה מתקיים:
+              </p>
+              <p>
+                <label for="emergency_unhealthy_ratio">אחוז החיישנים הלא תקינים</label>
+                <input id="emergency_unhealthy_ratio" type="number" step="any" required
+                  dir="ltr" aria-describedby="emergency-now">
+                <span id="emergency-now" class="hint"></span>
+              </p>
+              <p>
+                <label for="emergency_unhealthy_count">מספר קבוע של חיישנים לא תקינים</label>
+                <input id="emergency_unhealthy_count" type="number" step="1" dir="ltr"
+                  placeholder="לא בשימוש">
+                <span class="hint">אפשר להשאיר ריק.</span>
+              </p>
+            </fieldset>
+            <fieldset>
+              <legend>מתי חוזרים לשגרה</legend>
+              <p>
+                <label for="recovery_healthy_ratio">אחוז החיישנים התקינים שנדרש</label>
+                <input id="recovery_healthy_ratio" type="number" step="any" required
+                  dir="ltr" aria-describedby="recovery-now">
+                <span id="recovery-now" class="hint"></span>
+              </p>
+              <p>
+                <label for="recovery_hold_s">שניות של יציבות לפני החזרה</label>
+                <input id="recovery_hold_s" type="number" step="any" required dir="ltr">
+              </p>
+              <p>
+                <label for="fault_clear_after_s">שניות בלי תקלה עד שהתראה נסגרת</label>
+                <input id="fault_clear_after_s" type="number" step="any" required dir="ltr">
+              </p>
+            </fieldset>
+            <p id="settings-error" class="error" role="alert"></p>
+            <div class="actions">
+              <button id="settings-save" type="submit">שמירת ההגדרות</button>
+              <button id="settings-reset" type="button" class="quiet">חזרה לברירת המחדל</button>
+            </div>
+          </form>
+        </section>
       </div>
     </main>
+
+    <dialog id="editor" aria-labelledby="editor-title">
+      <form id="edit-form" class="add">
+        <h2 id="editor-title">עריכת חיישן</h2>
+        <p class="hint">
+          מזהה: <bdi id="edit-id"></bdi>. הוא לא משתנה, כי המכשיר משדר אליו.
+        </p>
+        <label for="edit-name">שם לתצוגה</label>
+        <input id="edit-name" maxlength="64" autocomplete="off">
+        <label for="edit-type">סוג</label>
+        <input id="edit-type" required maxlength="64" autocomplete="off" list="known-types">
+        <label class="check">
+          <input id="edit-critical" type="checkbox">
+          קריטי: תקלה בו לבדו מעבירה לחירום
+        </label>
+        <p id="edit-error" class="error" role="alert"></p>
+        <div class="actions">
+          <button id="edit-save" type="submit">שמירה</button>
+          <button id="edit-cancel" type="button" class="quiet">ביטול</button>
+        </div>
+        <div class="actions editor-more">
+          <button id="edit-log" type="button" class="quiet">האירועים של החיישן</button>
+          <button id="edit-remove" type="button" class="quiet">הסרת החיישן</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

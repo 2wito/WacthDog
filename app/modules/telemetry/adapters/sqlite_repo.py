@@ -13,11 +13,17 @@ class SqliteSensorRepository:
     def add(self, sensor: Sensor) -> None:
         try:
             self._database.execute(
-                "INSERT INTO sensors (id, type, is_critical) VALUES (?, ?, ?)",
-                (sensor.id, sensor.type, int(sensor.is_critical)),
+                "INSERT INTO sensors (id, type, is_critical, name) VALUES (?, ?, ?, ?)",
+                (sensor.id, sensor.type, int(sensor.is_critical), sensor.name),
             )
         except sqlite3.IntegrityError as error:
             raise SensorAlreadyExists(sensor.id) from error
+
+    def update(self, sensor: Sensor) -> None:
+        self._database.execute(
+            "UPDATE sensors SET type = ?, is_critical = ?, name = ? WHERE id = ?",
+            (sensor.type, int(sensor.is_critical), sensor.name, sensor.id),
+        )
 
     def remove(self, sensor_id: str) -> None:
         self._database.execute("DELETE FROM sensors WHERE id = ?", (sensor_id,))
@@ -25,7 +31,8 @@ class SqliteSensorRepository:
     def list_all(self) -> list[Sensor]:
         rows = self._database.query("SELECT * FROM sensors ORDER BY rowid")
         return [
-            Sensor(row["id"], row["type"], bool(row["is_critical"])) for row in rows
+            Sensor(row["id"], row["type"], bool(row["is_critical"]), row["name"])
+            for row in rows
         ]
 
 

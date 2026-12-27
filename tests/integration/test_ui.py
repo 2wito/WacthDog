@@ -9,16 +9,17 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.modules.health.domain import SensorState
 from app.modules.junction.domain import Reason
+from app.modules.thresholds.domain import LIMITS, Problem
+from app.shared.events import EventType
 from app.shared.status import FaultCode
 from tests.fakes import ADMIN_KEY, SENSOR_KEY, make_settings
 
 STATIC = Path(__file__).parents[2] / "app" / "ui" / "static"
 FILES = {
     "/": "text/html",
-    "/ui/app.js": "text/javascript",
-    "/ui/view.js": "text/javascript",
     "/ui/styles.css": "text/css",
-}
+} | {f"/ui/{path.name}": "text/javascript" for path in STATIC.glob("*.js")}
+SVG_NAME = "http://www.w3.org/2000/svg"
 
 
 @pytest.fixture
@@ -57,21 +58,33 @@ def test_nothing_else_is_served(client, path):
 def test_page_works_without_the_internet_and_under_its_own_policy():
     page = read("index.html")
 
-    assert "http" not in page + read("app.js") + read("view.js") + read("styles.css")
+    everything = "".join(read(path.name) for path in STATIC.iterdir())
+    assert "http" not in everything.replace(SVG_NAME, "").replace("`HTTP ", "")
     assert not re.search(r"<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)", page)
 
 
 def test_sensor_text_is_never_inserted_as_html():
-    script = read("app.js") + read("view.js")
+    script = "".join(read(path.name) for path in STATIC.glob("*.js"))
 
     assert not re.search(
         r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", script
     )
 
 
-@pytest.mark.parametrize("value", [*Reason, *SensorState, *FaultCode])
+@pytest.mark.parametrize(
+    "value", [*Reason, *SensorState, *FaultCode, *EventType, *Problem]
+)
 def test_every_value_has_a_text(value):
     assert re.search(rf"^\s+{value.value}:", read("view.js"), re.MULTILINE)
+
+
+def test_page_has_every_element_the_scripts_use():
+    script = "".join(read(path.name) for path in STATIC.glob("*.js"))
+    used = set(re.findall(r"""\$\(["']([a-z-]+)["']\)""", script)) | set(LIMITS)
+    ids = re.findall(r'\sid="([^"]+)"', read("index.html"))
+
+    assert used <= set(ids)
+    assert len(ids) == len(set(ids))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")

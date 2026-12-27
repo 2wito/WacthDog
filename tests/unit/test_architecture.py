@@ -26,6 +26,8 @@ OWNED_TABLES = {
     "alerts": {"alerts"},
     "junction": {"decisions"},
     "watchdog": {"clock_anomalies"},
+    "events": {"events"},
+    "thresholds": {"thresholds"},
 }
 
 

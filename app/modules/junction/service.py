@@ -6,11 +6,13 @@ from app.modules.junction.domain import (
     Decision,
     DecisionRecord,
     JunctionController,
+    JunctionPolicy,
     Mode,
     Reason,
 )
 from app.modules.junction.ports import DecisionRepository, SensorViewSource
 from app.shared.clock import Clock
+from app.shared.events import EventRecorder, EventType
 from app.shared.history_writer import HistoryWriter
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,7 @@ class JunctionService:
         repository: DecisionRepository,
         writer: HistoryWriter,
         valid_for_s: float,
+        events: EventRecorder,
     ) -> None:
         self._controller = controller
         self._source = source
@@ -33,8 +36,12 @@ class JunctionService:
         self._repository = repository
         self._writer = writer
         self._valid_for_s = valid_for_s
+        self._events = events
         self._latest: DecisionRecord | None = None
         self._evaluated_at = 0.0
+
+    def use_policy(self, policy: JunctionPolicy) -> None:
+        self._controller.use_policy(policy)
 
     def evaluate(self) -> Decision:
         """Called by the watchdog loop. Only mode changes enter the history."""
@@ -49,6 +56,12 @@ class JunctionService:
         if self._latest is None or self._latest.mode is not record.mode:
             logger.warning("Junction mode: %s (%s)", record.mode, record.reason)
             self._writer.submit(self._repository.add, record)
+            self._events.record(
+                EventType.MODE_CHANGED,
+                mode=record.mode,
+                reason=record.reason,
+                unhealthy_sensor_ids=record.unhealthy_sensor_ids,
+            )
         self._latest = record
         self._evaluated_at = now
         return decision

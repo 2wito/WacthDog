@@ -21,6 +21,12 @@ class SlidingWindow:
             time = max(time, self._events[-1])
         self._events.append(time)
 
+    def resized(self, window_s: float, limit: int) -> "SlidingWindow":
+        """A window with other limits and the same events."""
+        window = SlidingWindow(window_s, limit)
+        window._events.extend(self._events)
+        return window
+
     def is_full(self, now: float) -> bool:
         return self.seconds_until_free(now) > 0
 

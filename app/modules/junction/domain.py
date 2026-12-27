@@ -62,6 +62,7 @@ class JunctionPolicy:
     recovery_healthy_ratio: float
     recovery_hold_s: float
     max_evaluation_gap_s: float
+    emergency_unhealthy_count: int | None = None  # An additional trigger, if set.
 
     def __post_init__(self) -> None:
         for name in ("emergency_unhealthy_ratio", "recovery_healthy_ratio"):
@@ -69,6 +70,10 @@ class JunctionPolicy:
                 raise ValueError(f"{name} must not be greater than 1")
         if self.recovery_healthy_ratio <= 1 - self.emergency_unhealthy_ratio:
             raise ValueError("recovery and emergency thresholds overlap")
+        if self.emergency_unhealthy_count is not None:
+            require_positive(
+                self.emergency_unhealthy_count, "emergency_unhealthy_count"
+            )
         require_positive(self.recovery_hold_s, "recovery_hold_s")
         require_positive(self.max_evaluation_gap_s, "max_evaluation_gap_s")
 
@@ -87,6 +92,10 @@ class JunctionController:
         self._was_smart = False
         self._healthy_since: float | None = None
         self._last_evaluation: float | None = None
+
+    def use_policy(self, policy: JunctionPolicy) -> None:
+        """Keeps the mode. The next evaluation applies the new thresholds."""
+        self._policy = policy
 
     def evaluate(self, sensors: Sequence[SensorView], now: float) -> Decision:
         require_finite(now, "now")
@@ -125,6 +134,9 @@ class JunctionController:
         if any(s.is_critical and not s.healthy for s in sensors):
             return Reason.CRITICAL_SENSOR_UNHEALTHY
         if unhealthy_count / len(sensors) >= self._policy.emergency_unhealthy_ratio:
+            return Reason.MAJORITY_UNHEALTHY
+        count = self._policy.emergency_unhealthy_count
+        if count is not None and unhealthy_count >= count:
             return Reason.MAJORITY_UNHEALTHY
         return None
 

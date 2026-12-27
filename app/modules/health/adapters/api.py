@@ -9,6 +9,7 @@ from app.shared.api_security import ApiKeys
 
 class SensorHealthView(BaseModel):
     sensor_id: str
+    name: str
     type: str
     is_critical: bool
     state: SensorState
@@ -27,6 +28,7 @@ def create_router(
         return [
             SensorHealthView(
                 sensor_id=sensor.id,
+                name=sensor.name,
                 type=sensor.type,
                 is_critical=sensor.is_critical,
                 state=states[sensor.id],

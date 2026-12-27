@@ -1,5 +1,11 @@
-// All text from the server is inserted with textContent, never as HTML.
+// The monitoring tab, signing in, and the regular refresh of everything.
 
+import { ApiError, TIMEOUT_MS, act, call, nameOf, saveKey, state } from "./api.js";
+import { $, element, setOptions, setText, syncList } from "./dom.js";
+import { openEditor, startEditor } from "./editor.js";
+import { sensorIcon } from "./icons.js";
+import { clearLog, pollLog, showLogOf, startLog } from "./log.js";
+import { loadSettings, renderSummary, startSettings } from "./settings.js";
 import {
   FAULTS,
   REASONS,
@@ -9,86 +15,30 @@ import {
   describeJunction,
   describeLight,
   filterSensors,
+  iconKind,
   matchesState,
   sensorLevel,
   sortSensors,
 } from "./view.js";
 
 const POLL_MS = 1000;
-const TIMEOUT_MS = 2500;
 const HISTORY_EVERY_MS = 15000;
+const LOG_EVERY_MS = 5000;
 const SAMPLES = 60;
-const KEY_STORAGE = "watchdog-key";
 const STATE_FILTERS = { ALL: "הכול", UNHEALTHY: "לא תקינים", ...STATES };
 
-const $ = (id) => document.getElementById(id);
 const samples = new Map(); // sensor id -> recent states, oldest first
 const lanes = new Map();
 const alertCards = new Map();
 const stateButtons = new Map();
 
-let sensors = []; // The latest answer, before filtering.
 let stateFilter = "ALL";
 
-let key = sessionStorage.getItem(KEY_STORAGE);
 let session = 0; // Changes on login and logout, so late answers are ignored.
 let decision = null;
 let historyMode = null;
 let historyAt = -Infinity;
-
-class ApiError extends Error {
-  constructor(status) {
-    super(`HTTP ${status}`);
-    this.status = status;
-  }
-}
-
-async function call(method, path, body) {
-  const response = await fetch(path, {
-    method,
-    headers: { "X-API-Key": key ?? "", "Content-Type": "application/json" },
-    body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-    cache: "no-store",
-  });
-  if (!response.ok) throw new ApiError(response.status);
-  return response.status === 204 ? null : response.json();
-}
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function setText(node, text) {
-  // Unchanged text is left alone, so screen readers do not repeat it.
-  if (node.textContent !== text) node.textContent = text;
-}
-
-/** Update a list in place, so focus and half-finished clicks survive. */
-function syncList(container, nodes, items, idOf, create, update) {
-  const focused = document.activeElement;
-  const wanted = new Set(items.map(idOf));
-  for (const [id, node] of nodes) {
-    if (!wanted.has(id)) {
-      node.remove();
-      nodes.delete(id);
-    }
-  }
-  items.forEach((item, index) => {
-    const id = idOf(item);
-    if (!nodes.has(id)) nodes.set(id, create(item));
-    const node = nodes.get(id);
-    if (container.children[index] !== node) {
-      container.insertBefore(node, container.children[index] ?? null);
-    }
-    update(node, item);
-  });
-  // Moving a node drops its focus.
-  if (container.contains(focused)) focused.focus({ preventScroll: true });
-}
+let logAt = -Infinity;
 
 // --- Sign ---
 
@@ -119,7 +69,7 @@ function showSign(level, title, reason, light = "") {
 }
 
 function renderSign() {
-  if (key === null) return;
+  if (state.key === null) return;
   const isValid = isDecisionValid();
   $("sensors").classList.toggle("is-outdated", !isValid);
   if (!isValid) {
@@ -131,7 +81,7 @@ function renderSign() {
     );
     return;
   }
-  const { level, title, text } = describeJunction(decision.data);
+  const { level, title, text } = describeJunction(decision.data, nameOf);
   document.title = title;
   showSign(level, title, text, describeLight(decision.data.mode, smartInSeconds()));
 }
@@ -146,73 +96,67 @@ function smartInSeconds() {
 
 function createLane(sensor) {
   const lane = element("li", "lane");
-  const name = element("div");
-  name.append(
-    element("bdi", "", sensor.sensor_id),
-    element("span", "lane-type", sensor.type),
-  );
+  const name = element("div", "lane-name");
+  const text = element("div");
+  text.append(element("bdi"), element("span", "lane-type"));
+  name.append(element("span", "lane-icon"), text);
   const status = element("div");
   status.append(element("div", "lane-state"), element("div", "lane-seen"));
   const road = element("div", "road");
   road.setAttribute("aria-hidden", "true");
   for (let i = 0; i < SAMPLES; i += 1) road.append(element("i"));
-  lane.append(name, status, road, createRemoveButton(sensor.sensor_id));
+  const edit = element("button", "quiet", "עריכה");
+  edit.type = "button";
+  edit.addEventListener("click", () => openEditor(sensor.sensor_id));
+  lane.append(name, status, road, edit);
   return lane;
 }
 
 function updateLane(lane, sensor) {
+  const { sensor_id: id, name, type } = sensor;
   lane.className = `lane ${sensorLevel(sensor)}`;
   lane.classList.toggle("is-critical", sensor.is_critical);
-  setText(lane.querySelector(".lane-type"), sensor.type);
+  setText(lane.querySelector("bdi"), name);
+  lane.querySelector("bdi").title = `מזהה: ${id}`;
+  setText(lane.querySelector(".lane-type"), type);
+  const kind = iconKind(type, id);
+  if (lane.dataset.kind !== kind) {
+    lane.dataset.kind = kind;
+    lane.querySelector(".lane-icon").replaceChildren(sensorIcon(kind));
+  }
+  lane.querySelector("button").setAttribute("aria-label", `עריכת ${name}`);
   setText(lane.querySelector(".lane-state"), STATES[sensor.state] ?? sensor.state);
   const seen = describeHeartbeat(sensor.seconds_since_heartbeat);
   setText(lane.querySelector(".lane-seen"), seen);
-  const recent = samples.get(sensor.sensor_id) ?? [];
+  const recent = samples.get(id) ?? [];
   const offset = SAMPLES - recent.length;
   lane.querySelectorAll(".road i").forEach((cell, index) => {
     cell.className = recent[index - offset] ?? "";
   });
 }
 
-function createRemoveButton(sensorId) {
-  const button = element("button", "quiet", "הסרה");
-  button.type = "button";
-  button.setAttribute("aria-label", `הסרת ${sensorId}`);
-  const reset = () => {
-    button.classList.remove("confirming");
-    button.textContent = "הסרה";
-    button.setAttribute("aria-label", `הסרת ${sensorId}`);
-  };
-  button.addEventListener("click", () => {
-    if (!button.classList.contains("confirming")) {
-      button.classList.add("confirming");
-      button.textContent = "להסיר?";
-      button.setAttribute("aria-label", `לחיצה נוספת תסיר את ${sensorId}`);
-      setTimeout(reset, 4000);
-      return;
-    }
-    act(button, `${sensorId} הוסר.`, () =>
-      call("DELETE", `/api/v1/sensors/${encodeURIComponent(sensorId)}`),
-    ).then(reset);
-  });
-  return button;
-}
-
 function recordSamples() {
-  const ids = new Set(sensors.map((sensor) => sensor.sensor_id));
+  const ids = new Set(state.sensors.map((sensor) => sensor.sensor_id));
   for (const id of samples.keys()) if (!ids.has(id)) samples.delete(id);
-  for (const { sensor_id: id, state } of sensors) {
+  for (const { sensor_id: id, state: health } of state.sensors) {
     const recent = samples.get(id) ?? [];
-    recent.push(state);
+    recent.push(health);
     samples.set(id, recent.slice(-SAMPLES));
   }
 }
 
 function receiveSensors(latest) {
-  sensors = latest;
+  state.sensors = latest;
   recordSamples();
-  renderTypes();
+  const types = [...new Set(latest.map((sensor) => sensor.type))];
+  types.sort((a, b) => a.localeCompare(b, "he"));
+  setOptions($("filter-type"), types.map((type) => [type, type]));
+  if ($("known-types").dataset.types !== types.join("\n")) {
+    $("known-types").dataset.types = types.join("\n");
+    $("known-types").replaceChildren(...types.map((type) => new Option(type, type)));
+  }
   renderSensors();
+  renderSummary();
 }
 
 /** Also called when a filter changes, without waiting for the server. */
@@ -222,7 +166,7 @@ function renderSensors() {
     type: $("filter-type").value,
     name: $("filter-name").value,
   };
-  const shown = filterSensors(sensors, filter);
+  const shown = filterSensors(state.sensors, filter);
   const sorted = sortSensors(shown, $("sort").value);
   syncList($("lanes"), lanes, sorted, (s) => s.sensor_id, createLane, updateLane);
   renderStateButtons();
@@ -232,51 +176,36 @@ function renderSensors() {
   $("no-sensors").hidden = shown.length > 0;
   setText(
     $("no-sensors"),
-    sensors.length
+    state.sensors.length
       ? "אין חיישנים שמתאימים לסינון."
       : "אין חיישנים רשומים. רשמו את החיישן הראשון כדי להתחיל לנטר את הצומת.",
   );
   const isProblem = (sensor) => !sensor.healthy;
-  const hidden = sensors.filter(isProblem).length - shown.filter(isProblem).length;
+  const hidden = state.sensors.filter(isProblem).length - shown.filter(isProblem).length;
   $("hidden-problems").hidden = hidden === 0;
   setText($("hidden-problems"), `הסינון מסתיר חיישנים לא תקינים: ${hidden}.`);
 }
 
 function renderStateButtons() {
-  const update = (button, [state]) => {
-    const count = sensors.filter((sensor) => matchesState(sensor, state)).length;
+  const update = (button, [value]) => {
+    const count = state.sensors.filter((sensor) => matchesState(sensor, value)).length;
     setText(button.querySelector("strong"), String(count));
-    button.setAttribute("aria-pressed", String(state === stateFilter));
-    const isProblem = state !== "ALL" && state !== "ONLINE";
+    button.setAttribute("aria-pressed", String(value === stateFilter));
+    const isProblem = value !== "ALL" && value !== "ONLINE";
     button.classList.toggle("has-problems", isProblem && count > 0);
   };
-  const create = ([state, label]) => {
+  const create = ([value, label]) => {
     const button = element("button", "", label);
     button.type = "button";
     button.append(element("strong"));
     button.addEventListener("click", () => {
-      stateFilter = state;
+      stateFilter = value;
       renderSensors();
     });
     return button;
   };
   const states = Object.entries(STATE_FILTERS);
-  syncList($("states"), stateButtons, states, ([state]) => state, create, update);
-}
-
-/** The chosen type stays listed even if its last sensor was removed. */
-function renderTypes() {
-  const select = $("filter-type");
-  const types = new Set(sensors.map((sensor) => sensor.type));
-  const known = [...types].sort((a, b) => a.localeCompare(b, "he"));
-  if (select.value) types.add(select.value);
-  const wanted = [...types].sort((a, b) => a.localeCompare(b, "he"));
-  const listed = [...select.options].slice(1).map((option) => option.value);
-  if (JSON.stringify(wanted) === JSON.stringify(listed)) return;
-  const chosen = select.value;
-  select.replaceChildren(select.options[0], ...wanted.map((type) => new Option(type, type)));
-  select.value = chosen;
-  $("known-types").replaceChildren(...known.map((type) => new Option(type, type)));
+  syncList($("states"), stateButtons, states, ([value]) => value, create, update);
 }
 
 function clearFilters() {
@@ -297,7 +226,7 @@ function createAlert(alert) {
   const card = element("div", "alert");
   const text = element("div");
   const title = element("strong", "", FAULTS[alert.fault_code] ?? alert.fault_code);
-  title.append(" ב-", element("bdi", "", alert.sensor_id));
+  title.append(" ב-", element("bdi"));
   text.append(title);
   if (alert.fault_message) {
     const message = element("p", "", alert.fault_message);
@@ -307,8 +236,8 @@ function createAlert(alert) {
   const button = element("button", "", "אישור (Acknowledge)");
   button.type = "button";
   button.addEventListener("click", () =>
-    act(button, `ההתראה על ${alert.sensor_id} הושתקה. החיישן עדיין לא תקין.`, () =>
-      call("POST", `/api/v1/alerts/${encodeURIComponent(alert.id)}/acknowledge`),
+    act(button, `ההתראה על ${nameOf(alert.sensor_id)} הושתקה. החיישן עדיין לא תקין.`, () =>
+      call("POST", `/alerts/${encodeURIComponent(alert.id)}/acknowledge`),
     ),
   );
   card.append(text, button);
@@ -317,9 +246,11 @@ function createAlert(alert) {
 
 function renderAlerts(alerts) {
   const waiting = alerts.filter((alert) => alert.needs_attention);
-  const critical = new Set(sensors.filter((s) => s.is_critical).map((s) => s.sensor_id));
-  const update = (card, alert) =>
+  const critical = new Set(state.sensors.filter((s) => s.is_critical).map((s) => s.sensor_id));
+  const update = (card, alert) => {
+    setText(card.querySelector("bdi"), nameOf(alert.sensor_id));
     card.classList.toggle("emergency", critical.has(alert.sensor_id));
+  };
   const criticalFirst = waiting.toSorted(
     (a, b) => critical.has(b.sensor_id) - critical.has(a.sensor_id),
   );
@@ -332,7 +263,7 @@ function renderAlerts(alerts) {
 async function refreshHistory(current) {
   const mode = decision?.data.mode;
   if (mode === historyMode && performance.now() - historyAt < HISTORY_EVERY_MS) return;
-  const records = await call("GET", "/api/v1/junction/decisions?limit=8");
+  const records = await call("GET", "/junction/decisions?limit=8");
   if (current !== session) return;
   historyMode = mode;
   historyAt = performance.now();
@@ -353,49 +284,21 @@ function createHistoryItem(record) {
   return item;
 }
 
-// --- Actions ---
-
-function explain(error) {
-  if (!(error instanceof ApiError)) return "השרת לא ענה. נסו שוב.";
-  const texts = {
-    401: "המפתח הזה לא מורשה לפעולה. צריך להיכנס עם מפתח הניהול.",
-    404: "הפריט כבר לא קיים.",
-    409: "כבר רשום חיישן עם המזהה הזה.",
-    422: "הפרטים לא תקינים. במזהה מותרות אותיות באנגלית, ספרות, נקודה, מקף וקו תחתון.",
-    503: "השמירה בשרת לא זמינה, ולכן דבר לא השתנה. נסו שוב.",
-  };
-  return texts[error.status] ?? `השרת החזיר שגיאה ${error.status}.`;
-}
-
-/** Run one user action and say what happened. Returns whether it worked. */
-async function act(button, success, action, errorNode = $("notice")) {
-  button.disabled = true;
-  setText($("notice"), "");
-  try {
-    await action();
-    setText($("notice"), success);
-    return true;
-  } catch (error) {
-    setText(errorNode, explain(error));
-    return false;
-  } finally {
-    button.disabled = false;
-  }
-}
+// --- Registration ---
 
 $("add").addEventListener("submit", async (event) => {
   event.preventDefault();
-  setText($("add-error"), "");
   const sensor = {
     id: $("add-id").value.trim(),
+    name: $("add-name").value.trim(),
     type: $("add-type").value.trim(),
     is_critical: $("add-critical").checked,
   };
   const form = event.currentTarget;
   const worked = await act(
     event.submitter ?? form.querySelector("button"),
-    `${sensor.id} נרשם וממתין לדופק ראשון.`,
-    () => call("POST", "/api/v1/sensors", sensor),
+    `${sensor.name || sensor.id} נרשם וממתין לדופק ראשון.`,
+    () => call("POST", "/sensors", sensor),
     $("add-error"),
   );
   if (worked) form.reset();
@@ -409,13 +312,14 @@ function showDashboard(isOpen) {
 }
 
 function logOut(message = "") {
-  key = null;
+  saveKey(null);
   $("open-access").hidden = true;
   $("logout").hidden = false;
   session += 1;
   decision = null;
   historyAt = -Infinity;
-  sessionStorage.removeItem(KEY_STORAGE);
+  clearLog();
+  $("editor").close();
   samples.clear();
   clearFilters();
   receiveSensors([]);
@@ -435,12 +339,12 @@ $("login").addEventListener("submit", (event) => {
     setText($("login-error"), "במפתח יש רק אותיות באנגלית, ספרות וסימנים.");
     return;
   }
-  key = typed;
+  saveKey(typed);
   session += 1;
   $("key").value = "";
   setText($("login-error"), "");
-  sessionStorage.setItem(KEY_STORAGE, key);
   showDashboard(true);
+  showTab();
   refresh();
 });
 $("logout").addEventListener("click", () => logOut());
@@ -449,9 +353,9 @@ async function refresh() {
   const current = session;
   try {
     const [newDecision, newSensors, alerts] = await Promise.all([
-      call("GET", "/api/v1/junction/decision"),
-      call("GET", "/api/v1/sensors/health"),
-      call("GET", "/api/v1/alerts"),
+      call("GET", "/junction/decision"),
+      call("GET", "/sensors/health"),
+      call("GET", "/alerts"),
     ]);
     if (current !== session) return;
     rememberDecision(newDecision);
@@ -461,6 +365,10 @@ async function refresh() {
     const system = await fetch("/health", { signal: AbortSignal.timeout(TIMEOUT_MS) });
     $("storage-warning").hidden = (await system.json()).status !== "degraded";
     await refreshHistory(current);
+    if (currentTab() === "log" && performance.now() - logAt >= LOG_EVERY_MS) {
+      logAt = performance.now();
+      await pollLog();
+    }
   } catch (error) {
     if (current === session && error instanceof ApiError && error.status === 401) {
       logOut("המפתח לא תקין. בדקו שהעתקתם אותו במלואו.");
@@ -473,24 +381,58 @@ async function refresh() {
 async function enterIfOpen() {
   const current = session;
   try {
-    await call("GET", "/api/v1/junction/decision");
+    await call("GET", "/junction/decision");
   } catch {
     return; // A key is needed, or there is no answer: show the login.
   }
   if (current !== session) return;
-  key = "";
+  saveKey("");
   $("open-access").hidden = false;
   $("logout").hidden = true;
   showDashboard(true);
 }
 
 async function poll() {
-  if (key !== null) await refresh();
+  if (state.key !== null) await refresh();
   setTimeout(poll, POLL_MS);
 }
+
+// --- Tabs ---
+
+const TABS = ["monitor", "log", "settings"];
+
+function currentTab() {
+  const name = location.hash.slice(1);
+  return TABS.includes(name) ? name : "monitor";
+}
+
+function showTab() {
+  const current = currentTab();
+  for (const name of TABS) {
+    $(`view-${name}`).hidden = name !== current;
+    const link = $(`tab-${name}`);
+    if (name === current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  setText($("notice"), "");
+  if (state.key === null) return;
+  if (current === "settings") loadSettings();
+  if (current === "log") pollLog();
+}
+
+function showSensorLog(sensorId) {
+  location.hash = "log";
+  showLogOf(sensorId);
+}
+
+window.addEventListener("hashchange", showTab);
+startEditor(showSensorLog, () => refresh());
+startLog();
+startSettings();
 
 setInterval(renderSign, 500);
 showDashboard(false);
 await enterIfOpen();
-if (key !== null) showDashboard(true);
+if (state.key !== null) showDashboard(true);
+showTab();
 poll();

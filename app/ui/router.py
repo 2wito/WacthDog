@@ -1,9 +1,13 @@
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 STATIC = Path(__file__).parent / "static"
+# Set explicitly: Windows may register another type for .js, which browsers
+# refuse to run.
+MEDIA_TYPES = {".js": "text/javascript", ".css": "text/css"}
+FILES = {path.name: path for path in STATIC.iterdir() if path.suffix in MEDIA_TYPES}
 HEADERS = {
     "Cache-Control": "no-cache",
     # Only our own files may run, so injected text can never become code.
@@ -25,21 +29,13 @@ def create_router() -> APIRouter:
     async def page() -> FileResponse:
         return FileResponse(STATIC / "index.html", headers=HEADERS)
 
-    @router.get("/ui/app.js")
-    async def script() -> FileResponse:
-        return _script("app.js")
-
-    @router.get("/ui/view.js")
-    async def view_script() -> FileResponse:
-        return _script("view.js")
-
-    @router.get("/ui/styles.css")
-    async def styles() -> FileResponse:
-        return FileResponse(STATIC / "styles.css", headers=HEADERS)
+    @router.get("/ui/{name}")
+    async def file(name: str) -> FileResponse:
+        # Looked up in a fixed list, so no path from outside is ever opened.
+        if name not in FILES:
+            raise HTTPException(404)
+        path = FILES[name]
+        media_type = MEDIA_TYPES[path.suffix]
+        return FileResponse(path, headers=HEADERS, media_type=media_type)
 
     return router
-
-
-def _script(name: str) -> FileResponse:
-    # Windows may register another type for .js, which browsers refuse to run.
-    return FileResponse(STATIC / name, headers=HEADERS, media_type="text/javascript")

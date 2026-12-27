@@ -13,6 +13,7 @@ from app.modules.telemetry.domain import (
     SensorAlreadyExists,
     SensorNotFound,
 )
+from app.modules.thresholds.domain import InvalidThresholds
 from app.shared.errors import StorageUnavailable
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ def add_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(
         SensorAlreadyExists, _respond(409, "Sensor already exists")
     )
+    app.add_exception_handler(InvalidThresholds, _invalid_thresholds)
     app.add_exception_handler(StorageUnavailable, _storage_unavailable)
     app.add_exception_handler(RateLimited, _rate_limited)
     app.add_exception_handler(RequestValidationError, _invalid_request)
@@ -51,6 +53,12 @@ async def _rate_limited(request: Request, error: Exception) -> Response:
         429,
         headers={"Retry-After": str(retry_after)},
     )
+
+
+async def _invalid_thresholds(request: Request, error: Exception) -> Response:
+    assert isinstance(error, InvalidThresholds)
+    content = {"detail": str(error), "problem": error.problem, "field": error.field}
+    return JSONResponse(content, 422)
 
 
 async def _invalid_request(request: Request, error: Exception) -> Response:

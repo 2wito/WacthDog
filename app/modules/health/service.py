@@ -6,6 +6,7 @@ from app.modules.health.domain import (
 )
 from app.modules.health.ports import TransitionRepository
 from app.shared.clock import Clock
+from app.shared.events import EventRecorder, EventType
 from app.shared.history_writer import HistoryWriter
 from app.shared.status import ReportedStatus
 
@@ -17,13 +18,20 @@ class HealthService:
         clock: Clock,
         transitions: TransitionRepository,
         writer: HistoryWriter,
+        events: EventRecorder,
     ) -> None:
         self._policy = policy
         self._clock = clock
         self._transitions = transitions
         self._writer = writer
+        self._events = events
         self._sensors: dict[str, SensorHealth] = {}
         self._states: dict[str, SensorState] = {}
+
+    def use_policy(self, policy: HealthPolicy) -> None:
+        self._policy = policy
+        for sensor in self._sensors.values():
+            sensor.use_policy(policy)
 
     def track(self, sensor_id: str) -> None:
         self._sensors[sensor_id] = SensorHealth(self._policy)
@@ -53,4 +61,10 @@ class HealthService:
                 self._states[sensor_id] = state
                 change = StateChange(sensor_id, previous, state, self._clock.utc_now())
                 self._writer.submit(self._transitions.add, change)
+                self._events.record(
+                    EventType.SENSOR_STATE_CHANGED,
+                    sensor_id,
+                    previous=previous,
+                    state=state,
+                )
         return dict(self._states)

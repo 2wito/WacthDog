@@ -9,7 +9,7 @@ from app.main import create_app
 from app.shared.clock import TrustedClock
 from app.shared.history_writer import HistoryWriter
 from app.watchdog.runner import WatchdogRunner
-from tests.fakes import FakeClock, FakeStorage, make_settings
+from tests.fakes import FakeEvents, FakeClock, FakeStorage, make_settings
 from tests.server import ADMIN, Server
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
@@ -158,10 +158,10 @@ def make_runner(junction, clock=None, storage=None):
         TrustedClock(clock or FakeClock(START), jump_threshold_s=2),
         junction,
         Storage(),
-        storage,
         HistoryWriter(),
         interval_s=0.001,
-        retention=timedelta(days=7),
+        retention=[(storage, timedelta(days=7))],
+        events=FakeEvents(),
     )
 
 

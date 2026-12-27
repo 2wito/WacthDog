@@ -1,6 +1,8 @@
 import asyncio
 from collections.abc import Mapping
+from dataclasses import asdict, replace
 from datetime import datetime
+from typing import Any
 
 from app.modules.telemetry.domain import (
     Heartbeat,
@@ -9,7 +11,6 @@ from app.modules.telemetry.domain import (
     SensorAlreadyExists,
     SensorNotFound,
     check_metrics,
-    to_utc,
 )
 from app.modules.telemetry.ports import (
     FaultObserver,
@@ -19,8 +20,10 @@ from app.modules.telemetry.ports import (
 )
 from app.modules.telemetry.rate_limit import HeartbeatRateLimiter
 from app.shared.clock import Clock
+from app.shared.events import EventRecorder, EventType
 from app.shared.history_writer import HistoryWriter
 from app.shared.status import ReportedStatus, resolve_fault
+from app.shared.validation import to_utc
 
 
 class TelemetryService:
@@ -39,6 +42,7 @@ class TelemetryService:
         health: HealthTracker,
         faults: FaultObserver,
         limiter: HeartbeatRateLimiter,
+        events: EventRecorder,
     ) -> None:
         self._clock = clock
         self._sensor_repository = sensors
@@ -47,6 +51,7 @@ class TelemetryService:
         self._health = health
         self._faults = faults
         self._limiter = limiter
+        self._events = events
         self._sensors: dict[str, Sensor] = {}
         self._registry_lock = asyncio.Lock()
 
@@ -60,6 +65,18 @@ class TelemetryService:
         # but not monitored.
         await asyncio.shield(self._register(sensor))
 
+    async def update(
+        self,
+        sensor_id: str,
+        name: str | None = None,
+        type: str | None = None,
+        is_critical: bool | None = None,
+    ) -> Sensor:
+        """Change what is given. The sensor keeps its health and its alerts."""
+        given = {"name": name, "type": type, "is_critical": is_critical}
+        changes = {key: value for key, value in given.items() if value is not None}
+        return await asyncio.shield(self._update(sensor_id, changes))
+
     async def remove(self, sensor_id: str) -> None:
         await asyncio.shield(self._remove(sensor_id))
 
@@ -69,15 +86,34 @@ class TelemetryService:
                 raise SensorAlreadyExists(sensor.id)
             await asyncio.to_thread(self._sensor_repository.add, sensor)
             self._activate(sensor)
+            details = asdict(sensor)
+            self._events.record(
+                EventType.SENSOR_REGISTERED, details.pop("id"), **details
+            )
+
+    async def _update(self, sensor_id: str, changes: dict[str, Any]) -> Sensor:
+        async with self._registry_lock:
+            self._require_registered(sensor_id)
+            before = self._sensors[sensor_id]
+            after = replace(before, **changes)
+            if after == before:
+                return before
+            await asyncio.to_thread(self._sensor_repository.update, after)
+            self._sensors[sensor_id] = after
+            old, new = asdict(before), asdict(after)
+            changed = {k: [old[k], new[k]] for k in new if old[k] != new[k]}
+            self._events.record(EventType.SENSOR_UPDATED, sensor_id, changes=changed)
+            return after
 
     async def _remove(self, sensor_id: str) -> None:
         async with self._registry_lock:
             self._require_registered(sensor_id)
             await asyncio.to_thread(self._sensor_repository.remove, sensor_id)
-            del self._sensors[sensor_id]
+            sensor = self._sensors.pop(sensor_id)
             self._health.untrack(sensor_id)
             self._faults.forget(sensor_id)
             self._limiter.forget(sensor_id)
+            self._events.record(EventType.SENSOR_REMOVED, sensor_id, name=sensor.name)
 
     def ingest(
         self,

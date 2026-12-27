@@ -1,10 +1,12 @@
 import asyncio
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from app.shared.clock import ClockAnomaly, TrustedClock
+from app.shared.events import EventRecorder, EventType
 from app.shared.history_writer import HistoryWriter
-from app.watchdog.ports import ClockAnomalyRepository, HeartbeatHistory, Junction
+from app.watchdog.ports import ClockAnomalyRepository, Junction, PurgeableHistory
 
 logger = logging.getLogger(__name__)
 PURGE_INTERVAL_S = 3600.0
@@ -18,18 +20,18 @@ class WatchdogRunner:
         clock: TrustedClock,
         junction: Junction,
         anomalies: ClockAnomalyRepository,
-        heartbeats: HeartbeatHistory,
         writer: HistoryWriter,
         interval_s: float,
-        retention: timedelta,
+        retention: Sequence[tuple[PurgeableHistory, timedelta]],
+        events: EventRecorder,
     ) -> None:
         self._clock = clock
         self._junction = junction
         self._anomalies = anomalies
-        self._heartbeats = heartbeats
         self._writer = writer
         self._interval_s = interval_s
         self._retention = retention
+        self._events = events
         self._last_purge: float | None = None
         self._is_failing = False
         self._task: asyncio.Task[None] | None = None
@@ -79,11 +81,15 @@ class WatchdogRunner:
         self.anomaly_count += 1
         logger.warning("System clock jumped by %.1f seconds", anomaly.jump_seconds)
         self._writer.submit(self._anomalies.add, anomaly)
+        self._events.record(
+            EventType.CLOCK_JUMPED, jump_seconds=round(anomaly.jump_seconds, 1)
+        )
 
     def _purge_if_due(self) -> None:
         now = self._clock.monotonic()
         if self._last_purge is not None and now - self._last_purge < PURGE_INTERVAL_S:
             return
         self._last_purge = now
-        cutoff = self._clock.utc_now() - self._retention
-        self._writer.submit(self._heartbeats.delete_before, cutoff)
+        for history, kept_for in self._retention:
+            cutoff = self._clock.utc_now() - kept_for
+            self._writer.submit(history.delete_before, cutoff)

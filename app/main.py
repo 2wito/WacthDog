@@ -9,9 +9,11 @@ from app.config import Settings
 from app.container import Container
 from app.error_handlers import add_error_handlers
 from app.modules.alerts.adapters import api as alerts_api
+from app.modules.events.adapters import api as events_api
 from app.modules.health.adapters import api as health_api
 from app.modules.junction.adapters import api as junction_api
 from app.modules.telemetry.adapters import api as telemetry_api
+from app.modules.thresholds.adapters import api as thresholds_api
 from app.shared.api_security import ApiKeys
 from app.shared.body_limit import BodyLimitMiddleware
 from app.shared.clock import Clock
@@ -58,6 +60,8 @@ def _add_routes(app: FastAPI, container: Container, settings: Settings) -> None:
     )
     app.include_router(alerts_api.create_router(container.alerts, keys))
     app.include_router(junction_api.create_router(container.junction, keys))
+    app.include_router(events_api.create_router(container.events, keys))
+    app.include_router(thresholds_api.create_router(container.thresholds, keys))
     app.include_router(
         system_api.create_router(
             container.junction, container.writer, container.watchdog

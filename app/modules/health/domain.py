@@ -61,6 +61,12 @@ class SensorHealth:
             window_s=policy.flap_window_s, limit=policy.flap_transitions
         )
 
+    def use_policy(self, policy: HealthPolicy) -> None:
+        self._policy = policy
+        self._transitions = self._transitions.resized(
+            policy.flap_window_s, policy.flap_transitions
+        )
+
     def record_heartbeat(self, now: float, status: ReportedStatus) -> bool:
         """Return False if a newer heartbeat was already recorded."""
         require_finite(now, "now")

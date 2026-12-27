@@ -3,8 +3,8 @@ import { test } from "node:test";
 
 import * as view from "../app/ui/static/view.js";
 
-const sensor = (sensor_id, state, is_critical = false, type = "camera") => ({
-  sensor_id, state, is_critical, type, healthy: state === "ONLINE",
+const sensor = (sensor_id, state, is_critical = false, type = "camera", name = sensor_id) => ({
+  name, sensor_id, state, is_critical, type, healthy: state === "ONLINE",
 });
 const junction = (mode, reason, unhealthy_sensor_ids = []) =>
   view.describeJunction({ mode, reason, unhealthy_sensor_ids });
@@ -81,4 +81,43 @@ test("filters combine", () => {
   assert.deepEqual(filter({ state: "UNHEALTHY", type: "camera" }), ["cam-2", "cam-3"]);
   assert.deepEqual(filter({ state: "STALE", name: " CAM " }), ["cam-2"]);
   assert.deepEqual(filter({ name: "nothing" }), []);
+});
+
+test("sensors are searched by name and by id, and sorted by name", () => {
+  const north = sensor("cam-9", "ONLINE", false, "camera", "Alpha north");
+  const sensors = [sensor("cam-1", "ONLINE"), north];
+  const find = (name) => ids(view.filterSensors(sensors, { ...NO_FILTER, name }));
+  assert.deepEqual([find("north"), find("CAM-9")], [["cam-9"], ["cam-9"]]);
+  assert.deepEqual(ids(view.sortSensors(sensors, "name")), ["cam-9", "cam-1"]);
+});
+
+test("the icon follows the type, then the id", () => {
+  const kinds = {
+    "מצלמה": "camera", "Thermal Camera": "camera", "מכ״ם": "radar", "רדאר": "radar",
+    "גלאי בכביש": "loop", "לחצן הולכי רגל": "button", "חיישן מזג אוויר": "weather",
+    "simulated": "other",
+  };
+  for (const [type, kind] of Object.entries(kinds)) assert.equal(view.iconKind(type), kind);
+  assert.equal(view.iconKind("simulated", "radar-2"), "radar");
+});
+
+test("events are described in words, with sensor names", () => {
+  const describe = (type, details) => view.describeEvent({ type, details }, (id) => `<${id}>`);
+  const change = { previous: "ONLINE", state: "STALE" };
+  assert.equal(describe("SENSOR_STATE_CHANGED", change).level, "warning");
+  const mode = { mode: "FIXED_TIME", reason: "MAJORITY_UNHEALTHY", unhealthy_sensor_ids: ["a"] };
+  assert.equal(describe("MODE_CHANGED", mode).level, "emergency");
+  assert.match(describe("MODE_CHANGED", mode).text, /<a>/);
+  const changes = { emergency_unhealthy_ratio: [0.5, 0.25], emergency_unhealthy_count: [null, 3] };
+  const { text } = describe("SETTINGS_CHANGED", { changes });
+  assert.match(text, /"50%" ל"25%".*"ללא" ל"3"/);
+  assert.deepEqual(describe("SOMETHING_NEW", {}), { level: "", text: "" });
+});
+
+test("a ratio is shown as a number of sensors", () => {
+  assert.match(view.sensorsInRatio(0.5, 16, "x"), /8 x מתוך 16/);
+  assert.match(view.sensorsInRatio(0.7, 10, "x"), /7 x/);
+  assert.match(view.sensorsInRatio(0.51, 10, "x"), /6 x/);
+  assert.equal(view.sensorsInRatio(0.5, 0, "x"), "");
+  assert.equal(view.sensorsInRatio(NaN, 5, "x"), "");
 });

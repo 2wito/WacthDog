@@ -8,7 +8,7 @@ class ClockAnomalyRepository(Protocol):
     def add(self, anomaly: ClockAnomaly) -> None: ...
 
 
-class HeartbeatHistory(Protocol):
+class PurgeableHistory(Protocol):
     def delete_before(self, cutoff: datetime) -> int: ...
 
 

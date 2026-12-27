@@ -7,8 +7,7 @@ from typing import Any
 
 from app.shared.errors import StorageUnavailable
 
-SCHEMA_VERSION = 1
-SCHEMA = """
+INITIAL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS sensors (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL,
@@ -59,6 +58,53 @@ CREATE TABLE IF NOT EXISTS clock_anomalies (
     jump_seconds REAL NOT NULL
 ) STRICT;
 """
+# Sensor names, the event log (filled from existing history) and user settings.
+EVENTS_AND_SETTINGS = """
+ALTER TABLE sensors ADD COLUMN name TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY,
+    type TEXT NOT NULL,
+    occurred_at TEXT NOT NULL,
+    sensor_id TEXT,
+    details TEXT NOT NULL
+) STRICT;
+CREATE INDEX events_occurred_at ON events (occurred_at);
+CREATE INDEX events_sensor_id ON events (sensor_id, id);
+
+INSERT INTO events (type, occurred_at, sensor_id, details)
+SELECT 'SENSOR_STATE_CHANGED' AS type, changed_at AS occurred_at, sensor_id,
+    json_object('previous', previous, 'state', state) AS details
+FROM sensor_transitions
+UNION ALL
+SELECT 'ALERT_RAISED', raised_at, sensor_id,
+    json_object('fault_code', fault_code, 'fault_message', fault_message)
+FROM alerts
+UNION ALL
+SELECT 'ALERT_ACKNOWLEDGED', acknowledged_at, sensor_id,
+    json_object('fault_code', fault_code, 'fault_message', fault_message)
+FROM alerts WHERE acknowledged_at IS NOT NULL
+UNION ALL
+SELECT 'ALERT_RESOLVED', resolved_at, sensor_id,
+    json_object('fault_code', fault_code, 'fault_message', fault_message)
+FROM alerts WHERE resolved_at IS NOT NULL
+UNION ALL
+SELECT 'MODE_CHANGED', decided_at, NULL,
+    json_object('mode', mode, 'reason', reason,
+        'unhealthy_sensor_ids', json(unhealthy_sensor_ids))
+FROM decisions
+UNION ALL
+SELECT 'CLOCK_JUMPED', detected_at, NULL, json_object('jump_seconds', jump_seconds)
+FROM clock_anomalies
+ORDER BY occurred_at;
+
+CREATE TABLE thresholds (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    overrides TEXT NOT NULL
+) STRICT;
+"""
+# The database version is the number of migrations it has. Only append.
+MIGRATIONS = (INITIAL_SCHEMA, EVENTS_AND_SETTINGS)
 
 
 class Database:
@@ -111,13 +157,15 @@ class Database:
         connection = self._connection
         connection.row_factory = sqlite3.Row
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version > SCHEMA_VERSION:
+        if version > len(MIGRATIONS):
             raise StorageUnavailable("the database was created by a newer version")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA synchronous = NORMAL")
-        if version < SCHEMA_VERSION:
-            connection.executescript(SCHEMA)
-            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        for number, migration in enumerate(MIGRATIONS[version:], start=version + 1):
+            # One transaction, so a crash cannot leave a half-changed database.
+            connection.executescript(
+                f"BEGIN IMMEDIATE; {migration} PRAGMA user_version = {number}; COMMIT;"
+            )
 
 
 def to_text(time: datetime) -> str:

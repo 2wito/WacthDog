@@ -42,6 +42,9 @@ class AlertBook:
         }
         self._clear_since: dict[tuple[str, FaultCode], float] = {}
 
+    def clear_after(self, seconds: float) -> None:
+        self._clear_after_s = require_positive(seconds, "clear_after_s")
+
     def observe(
         self, sensor_id: str, fault: Fault | None, now: float, at: datetime
     ) -> list[Alert]:

@@ -1,13 +1,14 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 
 from app.shared.status import Fault
 from app.shared.validation import require_finite
 
 SENSOR_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
 MAX_TYPE_LENGTH = 64
+MAX_NAME_LENGTH = 64
 MAX_METRICS = 50
 MAX_METRIC_NAME_LENGTH = 64
 
@@ -31,15 +32,24 @@ class Sensor:
     id: str
     type: str
     is_critical: bool = False
+    name: str = ""  # For people. Unlike the id it can change. Defaults to the id.
 
     def __post_init__(self) -> None:
         # The id is part of the URL, so only safe characters are allowed.
         if not re.fullmatch(SENSOR_ID_PATTERN, self.id):
             raise ValueError("sensor id must match " + SENSOR_ID_PATTERN)
-        if not self.type.strip() or not self.type.isprintable():
+        if not self.type.strip():
             raise ValueError("sensor type must be visible text")
-        if len(self.type) > MAX_TYPE_LENGTH:
-            raise ValueError(f"sensor type is longer than {MAX_TYPE_LENGTH}")
+        _check_text(self.type, "sensor type", MAX_TYPE_LENGTH)
+        _check_text(self.name, "sensor name", MAX_NAME_LENGTH)
+        object.__setattr__(self, "name", self.name.strip() or self.id)
+
+
+def _check_text(text: str, field_name: str, max_length: int) -> None:
+    if not text.isprintable():
+        raise ValueError(f"{field_name} must be visible text")
+    if len(text) > max_length:
+        raise ValueError(f"{field_name} is longer than {max_length}")
 
 
 @dataclass(frozen=True)
@@ -51,15 +61,6 @@ class Heartbeat:
     fault: Fault | None = None
     sent_at: datetime | None = None
     metrics: dict[str, float] = field(default_factory=dict)
-
-
-def to_utc(time: datetime) -> datetime:
-    if time.utcoffset() is None:
-        raise ValueError("time must include a timezone")
-    try:
-        return time.astimezone(UTC)
-    except OverflowError as error:
-        raise ValueError("time is out of range") from error
 
 
 def check_metrics(metrics: Mapping[str, float]) -> dict[str, float]:
