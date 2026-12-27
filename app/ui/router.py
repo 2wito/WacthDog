@@ -27,12 +27,19 @@ def create_router() -> APIRouter:
 
     @router.get("/ui/app.js")
     async def script() -> FileResponse:
-        return FileResponse(
-            STATIC / "app.js", headers=HEADERS, media_type="text/javascript"
-        )
+        return _script("app.js")
+
+    @router.get("/ui/view.js")
+    async def view_script() -> FileResponse:
+        return _script("view.js")
 
     @router.get("/ui/styles.css")
     async def styles() -> FileResponse:
         return FileResponse(STATIC / "styles.css", headers=HEADERS)
 
     return router
+
+
+def _script(name: str) -> FileResponse:
+    # Windows may register another type for .js, which browsers refuse to run.
+    return FileResponse(STATIC / name, headers=HEADERS, media_type="text/javascript")

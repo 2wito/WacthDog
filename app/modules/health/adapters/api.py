@@ -13,6 +13,7 @@ class SensorHealthView(BaseModel):
     is_critical: bool
     state: SensorState
     healthy: bool
+    seconds_since_heartbeat: float | None
 
 
 def create_router(
@@ -30,6 +31,7 @@ def create_router(
                 is_critical=sensor.is_critical,
                 state=states[sensor.id],
                 healthy=states[sensor.id].is_healthy,
+                seconds_since_heartbeat=health.seconds_since_heartbeat(sensor.id),
             )
             for sensor in telemetry.sensors()
         ]

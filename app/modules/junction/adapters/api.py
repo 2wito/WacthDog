@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.junction.domain import Mode, Reason
 from app.modules.junction.service import MAX_HISTORY, JunctionService
@@ -22,6 +22,9 @@ class CurrentDecisionView(DecisionView):
     """Switch to the fixed timer if no newer decision arrives in time."""
 
     valid_for_seconds: float
+    smart_in_seconds: float | None = Field(
+        description="Until SMART if nothing fails. Null when not counting down."
+    )
 
 
 def create_router(junction: JunctionService, keys: ApiKeys) -> APIRouter:
@@ -41,6 +44,7 @@ def create_router(junction: JunctionService, keys: ApiKeys) -> APIRouter:
             unhealthy_sensor_ids=list(current.unhealthy_sensor_ids),
             decided_at=current.decided_at,
             valid_for_seconds=current.valid_for_s,
+            smart_in_seconds=current.smart_in_s,
         )
 
     @router.get("/decisions")

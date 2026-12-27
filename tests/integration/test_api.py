@@ -141,6 +141,7 @@ def test_register_and_remove(client):
         "is_critical": True,
         "state": "UNKNOWN",
         "healthy": False,
+        "seconds_since_heartbeat": None,
     }
 
     removed = client.delete("/api/v1/sensors/cam-1", headers=ADMIN)
@@ -296,6 +297,7 @@ def test_decision_is_safe_by_default(client):
         "unhealthy_sensor_ids": [],
         "decided_at": "2026-01-01T00:00:00Z",
         "valid_for_seconds": 3.0,
+        "smart_in_seconds": None,
     }
 
 

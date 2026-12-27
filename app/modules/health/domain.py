@@ -90,6 +90,9 @@ class SensorHealth:
             return SensorState.STALE
         return SensorState.ONLINE
 
+    def seconds_since_heartbeat(self, now: float) -> float | None:
+        return None if self._last_seen is None else max(0.0, now - self._last_seen)
+
     def _note_disconnect(self, now: float) -> None:
         """Record a gap once, at the moment it began rather than when noticed."""
         if not self._connected or self._last_seen is None:

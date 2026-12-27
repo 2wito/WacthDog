@@ -130,3 +130,24 @@ def test_loose_cable_does_not_make_the_junction_flap(junction):
 
     assert modes == {"FIXED_TIME"}
     assert junction.state(CRITICAL) == "FLAPPING"
+
+
+def test_countdown_to_smart_and_last_heartbeat(junction):
+    assert junction.decision()["smart_in_seconds"] is None  # Already smart.
+    junction.live(10, REGULAR)
+    junction.live(11, ALL)
+    counting = junction.decision()["smart_in_seconds"]
+    assert 0 < counting < 60
+
+    junction.live(20, ALL)
+    assert junction.decision()["smart_in_seconds"] == counting - 20
+
+    junction.live(10, REGULAR)  # The critical sensor fails, so nothing counts.
+    assert junction.decision()["smart_in_seconds"] is None
+    sensors = junction.client.get("/api/v1/sensors/health", headers=SENSOR).json()
+    critical = next(s for s in sensors if s["sensor_id"] == CRITICAL)
+    assert critical["seconds_since_heartbeat"] >= 10
+
+    junction.live(90, ALL)
+    decision = junction.decision()
+    assert (decision["mode"], decision["smart_in_seconds"]) == ("SMART", None)

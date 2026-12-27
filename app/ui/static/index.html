@@ -9,13 +9,13 @@
   </head>
   <body>
     <main>
-      <section id="sign" class="sign" data-look="unknown" aria-live="polite">
-        <div>
+      <header id="sign" class="sign" data-level="unknown">
+        <div aria-live="polite">
           <h1 id="sign-title">ניטור צומת</h1>
           <p id="sign-reason">כדי לראות את מצב הצומת, הזינו מפתח גישה.</p>
         </div>
-        <p id="sign-count" class="sign-count"></p>
-      </section>
+        <p id="sign-light" class="sign-light"></p>
+      </header>
 
       <form id="login" class="login">
         <label for="key">מפתח גישה</label>
@@ -28,56 +28,79 @@
         <p id="login-error" class="error" role="alert"></p>
       </form>
 
-      <div id="dashboard" hidden>
-        <p id="open-access" class="warning" hidden>
-          גישה פתוחה: כל מי שמגיע לשרת יכול לרשום ולהסיר חיישנים ולאשר התראות, בלי מפתח.
-        </p>
-        <p id="notice" class="notice" role="status"></p>
-        <p id="storage-warning" class="warning" hidden>
-          ההיסטוריה לא נשמרת כרגע. ההחלטות ממשיכות, אבל צריך לבדוק את הדיסק בשרת.
-        </p>
-        <section id="alerts" class="alerts" role="alert" aria-label="התראות תקלה"></section>
+      <div id="dashboard" class="dashboard" hidden>
+        <div class="messages">
+          <p id="storage-warning" class="warning" hidden>
+            ההיסטוריה לא נשמרת כרגע. ההחלטות ממשיכות, אבל צריך לבדוק את הדיסק בשרת.
+          </p>
+          <p id="notice" class="notice" role="status"></p>
+        </div>
 
-        <div class="columns">
-          <section id="sensors" aria-labelledby="sensors-title">
-            <div class="section-head">
-              <h2 id="sensors-title">חיישנים</h2>
-              <p class="hint">הדקה האחרונה, עכשיו בצד שמאל</p>
-            </div>
-            <ul id="lanes" class="lanes"></ul>
-            <p id="no-sensors" class="empty" hidden>
-              אין חיישנים רשומים. רשמו את החיישן הראשון כדי להתחיל לנטר את הצומת.
-            </p>
+        <section class="alerts-area" aria-labelledby="alerts-title">
+          <h2 id="alerts-title">התראות לטיפול</h2>
+          <div id="alerts" class="alerts" role="alert"></div>
+          <p id="no-alerts" class="hint">אין התראות שמחכות לאישור.</p>
+        </section>
+
+        <section id="sensors" class="sensors" aria-labelledby="sensors-title">
+          <h2 id="sensors-title">חיישנים</h2>
+          <div id="states" class="states" role="group" aria-label="סינון לפי סטטוס"></div>
+          <div class="tools">
+            <label>
+              חיפוש לפי שם
+              <input id="filter-name" type="search" dir="ltr" autocomplete="off">
+            </label>
+            <label>
+              סוג
+              <select id="filter-type"><option value="">כל הסוגים</option></select>
+            </label>
+            <label>
+              סדר
+              <select id="sort">
+                <option value="severity">הדחופים קודם</option>
+                <option value="name">שם, A עד Z</option>
+                <option value="type">סוג</option>
+              </select>
+            </label>
+            <button id="clear" type="button" class="quiet" hidden>ניקוי הסינון</button>
+          </div>
+          <p id="hidden-problems" class="warning" role="status" hidden></p>
+          <p class="hint timeline-hint">הפס מציג את הדקה האחרונה, ועכשיו בצד שמאל.</p>
+          <ul id="lanes" class="lanes"></ul>
+          <p id="no-sensors" class="empty" hidden></p>
+        </section>
+
+        <aside class="side">
+          <section aria-labelledby="history-title">
+            <h2 id="history-title">שינויים ברמזור</h2>
+            <ol id="history" class="history"></ol>
           </section>
 
-          <aside>
-            <section aria-labelledby="add-title">
-              <h2 id="add-title">רישום חיישן</h2>
-              <form id="add" class="add">
-                <label for="add-id">מזהה</label>
-                <input id="add-id" required maxlength="64" dir="ltr" autocomplete="off"
-                  pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="cam-north"
-                  title="אותיות באנגלית, ספרות, נקודה, מקף וקו תחתון">
-                <label for="add-type">סוג</label>
-                <input id="add-type" required maxlength="64" autocomplete="off"
-                  placeholder="מצלמה">
-                <label class="check">
-                  <input id="add-critical" type="checkbox">
-                  קריטי: תקלה בו לבדו מעבירה לחירום
-                </label>
-                <button type="submit">רישום חיישן</button>
-                <p id="add-error" class="error" role="alert"></p>
-              </form>
-            </section>
+          <details class="add-area">
+            <summary>רישום חיישן חדש</summary>
+            <form id="add" class="add">
+              <label for="add-id">שם</label>
+              <input id="add-id" required maxlength="64" dir="ltr" autocomplete="off"
+                pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="cam-north"
+                title="אותיות באנגלית, ספרות, נקודה, מקף וקו תחתון">
+              <label for="add-type">סוג</label>
+              <input id="add-type" required maxlength="64" autocomplete="off"
+                list="known-types" placeholder="מצלמה">
+              <datalist id="known-types"></datalist>
+              <label class="check">
+                <input id="add-critical" type="checkbox">
+                קריטי: תקלה בו לבדו מעבירה לחירום
+              </label>
+              <button type="submit">רישום חיישן</button>
+              <p id="add-error" class="error" role="alert"></p>
+            </form>
+          </details>
 
-            <section aria-labelledby="history-title">
-              <h2 id="history-title">מעברים אחרונים</h2>
-              <ol id="history" class="history"></ol>
-            </section>
-
-            <button id="logout" type="button" class="quiet">יציאה</button>
-          </aside>
-        </div>
+          <p id="open-access" class="hint" hidden>
+            גישה פתוחה: כל מי שמגיע לשרת יכול לנהל חיישנים והתראות בלי מפתח.
+          </p>
+          <button id="logout" type="button" class="quiet">יציאה</button>
+        </aside>
       </div>
     </main>
   </body>

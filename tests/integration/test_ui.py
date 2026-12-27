@@ -1,4 +1,6 @@
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ STATIC = Path(__file__).parents[2] / "app" / "ui" / "static"
 FILES = {
     "/": "text/html",
     "/ui/app.js": "text/javascript",
+    "/ui/view.js": "text/javascript",
     "/ui/styles.css": "text/css",
 }
 
@@ -54,12 +57,12 @@ def test_nothing_else_is_served(client, path):
 def test_page_works_without_the_internet_and_under_its_own_policy():
     page = read("index.html")
 
-    assert "http" not in page + read("app.js") + read("styles.css")
+    assert "http" not in page + read("app.js") + read("view.js") + read("styles.css")
     assert not re.search(r"<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)", page)
 
 
 def test_sensor_text_is_never_inserted_as_html():
-    script = read("app.js")
+    script = read("app.js") + read("view.js")
 
     assert not re.search(
         r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", script
@@ -68,4 +71,13 @@ def test_sensor_text_is_never_inserted_as_html():
 
 @pytest.mark.parametrize("value", [*Reason, *SensorState, *FaultCode])
 def test_every_value_has_a_text(value):
-    assert re.search(rf"^\s+{value.value}:", read("app.js"), re.MULTILINE)
+    assert re.search(rf"^\s+{value.value}:", read("view.js"), re.MULTILINE)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_levels_filters_and_sorting():
+    tests = Path(__file__).parents[1] / "ui_view.test.mjs"
+    command = [shutil.which("node"), "--test", str(tests)]
+    result = subprocess.run(command, capture_output=True, encoding="utf-8", timeout=30)
+
+    assert result.returncode == 0, result.stdout + result.stderr

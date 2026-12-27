@@ -38,6 +38,11 @@ class HealthService:
     ) -> bool:
         return self._sensors[sensor_id].record_heartbeat(now, status)
 
+    def seconds_since_heartbeat(self, sensor_id: str) -> float | None:
+        """None if the sensor has not sent anything since the server started."""
+        now = self._clock.monotonic()
+        return self._sensors[sensor_id].seconds_since_heartbeat(now)
+
     def evaluate(self) -> dict[str, SensorState]:
         """Return the current state of every sensor and record what changed."""
         now = self._clock.monotonic()

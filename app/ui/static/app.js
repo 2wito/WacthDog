@@ -1,41 +1,34 @@
 // All text from the server is inserted with textContent, never as HTML.
 
+import {
+  FAULTS,
+  REASONS,
+  STATES,
+  decisionLevel,
+  describeHeartbeat,
+  describeJunction,
+  describeLight,
+  filterSensors,
+  matchesState,
+  sensorLevel,
+  sortSensors,
+} from "./view.js";
+
 const POLL_MS = 1000;
 const TIMEOUT_MS = 2500;
 const HISTORY_EVERY_MS = 15000;
 const SAMPLES = 60;
 const KEY_STORAGE = "watchdog-key";
-
-const REASONS = {
-  STARTUP: "השרת עלה לאחרונה ועוד אוסף מספיק דיווחים תקינים.",
-  NO_SENSORS: "אין חיישנים רשומים, ולכן אין על מה להסתמך.",
-  CRITICAL_SENSOR_UNHEALTHY: "חיישן קריטי לא תקין.",
-  MAJORITY_UNHEALTHY: "יותר מדי חיישנים לא תקינים.",
-  RECOVERING: "החיישנים חזרו. הרמזור החכם יחזור אחרי תקופת יציבות.",
-  WATCHDOG_STALLED: "בדיקת הצומת נתקעה. צריך לבדוק את השרת.",
-  HEALTHY: "אפשר לסמוך על החיישנים.",
-};
-const STATES = {
-  UNKNOWN: "עוד לא שידר",
-  ONLINE: "תקין",
-  STALE: "שותק",
-  FLAPPING: "מתנדנד",
-  FAULTY: "מקולקל",
-};
-const FAULTS = {
-  NO_IMAGE: "אין תמונה",
-  LENS_BLOCKED: "העדשה חסומה",
-  HARDWARE_FAILURE: "תקלת חומרה",
-  OVERHEATING: "התחממות יתר",
-  LOW_POWER: "מתח נמוך",
-  INVALID_READING: "קריאה לא תקינה",
-  UNKNOWN: "תקלה לא מזוהה",
-};
+const STATE_FILTERS = { ALL: "הכול", UNHEALTHY: "לא תקינים", ...STATES };
 
 const $ = (id) => document.getElementById(id);
 const samples = new Map(); // sensor id -> recent states, oldest first
 const lanes = new Map();
 const alertCards = new Map();
+const stateButtons = new Map();
+
+let sensors = []; // The latest answer, before filtering.
+let stateFilter = "ALL";
 
 let key = sessionStorage.getItem(KEY_STORAGE);
 let session = 0; // Changes on login and logout, so late answers are ignored.
@@ -76,6 +69,7 @@ function setText(node, text) {
 
 /** Update a list in place, so focus and half-finished clicks survive. */
 function syncList(container, nodes, items, idOf, create, update) {
+  const focused = document.activeElement;
   const wanted = new Set(items.map(idOf));
   for (const [id, node] of nodes) {
     if (!wanted.has(id)) {
@@ -92,6 +86,8 @@ function syncList(container, nodes, items, idOf, create, update) {
     }
     update(node, item);
   });
+  // Moving a node drops its focus.
+  if (container.contains(focused)) focused.focus({ preventScroll: true });
 }
 
 // --- Sign ---
@@ -101,6 +97,7 @@ function rememberDecision(data) {
   // Two clocks: one may pause while the computer sleeps, the other may be set.
   decision = {
     data,
+    receivedAt: performance.now(),
     monotonicEnd: performance.now() + validMs,
     wallEnd: Date.now() + validMs,
   };
@@ -114,17 +111,17 @@ function isDecisionValid() {
   );
 }
 
-function showSign(look, title, reason) {
-  $("sign").dataset.look = look;
+function showSign(level, title, reason, light = "") {
+  $("sign").dataset.level = level;
   setText($("sign-title"), title);
   setText($("sign-reason"), reason);
+  setText($("sign-light"), light);
 }
 
 function renderSign() {
   if (key === null) return;
   const isValid = isDecisionValid();
   $("sensors").classList.toggle("is-outdated", !isValid);
-  $("sign-count").hidden = !isValid;
   if (!isValid) {
     document.title = "אין מידע עדכני";
     showSign(
@@ -134,36 +131,42 @@ function renderSign() {
     );
     return;
   }
-  const { mode, reason, unhealthy_sensor_ids: unhealthy } = decision.data;
-  const details = unhealthy.length ? ` לא תקינים: ${unhealthy.join(", ")}.` : "";
-  const isSmart = mode === "SMART";
-  document.title = isSmart ? "רמזור חכם פעיל" : "מצב חירום";
-  showSign(
-    isSmart ? "smart" : "fixed",
-    isSmart ? "רמזור חכם פעיל" : "מצב חירום: רמזור לפי טיימר",
-    (REASONS[reason] ?? reason) + details,
-  );
+  const { level, title, text } = describeJunction(decision.data);
+  document.title = title;
+  showSign(level, title, text, describeLight(decision.data.mode, smartInSeconds()));
+}
+
+function smartInSeconds() {
+  const atReceipt = decision.data.smart_in_seconds;
+  if (atReceipt === null) return null;
+  return Math.max(0, atReceipt - (performance.now() - decision.receivedAt) / 1000);
 }
 
 // --- Sensors ---
 
 function createLane(sensor) {
   const lane = element("li", "lane");
-  const name = element("div", "lane-name");
-  name.append(element("bdi", "", sensor.sensor_id), element("span", "", sensor.type));
+  const name = element("div");
+  name.append(
+    element("bdi", "", sensor.sensor_id),
+    element("span", "lane-type", sensor.type),
+  );
+  const status = element("div");
+  status.append(element("div", "lane-state"), element("div", "lane-seen"));
   const road = element("div", "road");
   road.setAttribute("aria-hidden", "true");
   for (let i = 0; i < SAMPLES; i += 1) road.append(element("i"));
-  const side = element("div");
-  side.append(element("div", "lane-state"), createRemoveButton(sensor.sensor_id));
-  lane.append(name, road, side);
+  lane.append(name, status, road, createRemoveButton(sensor.sensor_id));
   return lane;
 }
 
 function updateLane(lane, sensor) {
-  lane.dataset.state = sensor.state;
+  lane.className = `lane ${sensorLevel(sensor)}`;
   lane.classList.toggle("is-critical", sensor.is_critical);
+  setText(lane.querySelector(".lane-type"), sensor.type);
   setText(lane.querySelector(".lane-state"), STATES[sensor.state] ?? sensor.state);
+  const seen = describeHeartbeat(sensor.seconds_since_heartbeat);
+  setText(lane.querySelector(".lane-seen"), seen);
   const recent = samples.get(sensor.sensor_id) ?? [];
   const offset = SAMPLES - recent.length;
   lane.querySelectorAll(".road i").forEach((cell, index) => {
@@ -195,7 +198,7 @@ function createRemoveButton(sensorId) {
   return button;
 }
 
-function recordSamples(sensors) {
+function recordSamples() {
   const ids = new Set(sensors.map((sensor) => sensor.sensor_id));
   for (const id of samples.keys()) if (!ids.has(id)) samples.delete(id);
   for (const { sensor_id: id, state } of sensors) {
@@ -205,15 +208,88 @@ function recordSamples(sensors) {
   }
 }
 
-function renderSensors(sensors) {
-  recordSamples(sensors);
-  const criticalFirst = sensors.toSorted((a, b) => b.is_critical - a.is_critical);
-  syncList($("lanes"), lanes, criticalFirst, (s) => s.sensor_id, createLane, updateLane);
-  $("no-sensors").hidden = sensors.length > 0;
-  const healthy = sensors.filter((sensor) => sensor.healthy).length;
-  const count = `${healthy} מתוך ${sensors.length} חיישנים תקינים`;
-  setText($("sign-count"), sensors.length ? count : "");
+function receiveSensors(latest) {
+  sensors = latest;
+  recordSamples();
+  renderTypes();
+  renderSensors();
 }
+
+/** Also called when a filter changes, without waiting for the server. */
+function renderSensors() {
+  const filter = {
+    state: stateFilter,
+    type: $("filter-type").value,
+    name: $("filter-name").value,
+  };
+  const shown = filterSensors(sensors, filter);
+  const sorted = sortSensors(shown, $("sort").value);
+  syncList($("lanes"), lanes, sorted, (s) => s.sensor_id, createLane, updateLane);
+  renderStateButtons();
+
+  const isFiltered = filter.state !== "ALL" || filter.type || filter.name.trim();
+  $("clear").hidden = !isFiltered;
+  $("no-sensors").hidden = shown.length > 0;
+  setText(
+    $("no-sensors"),
+    sensors.length
+      ? "אין חיישנים שמתאימים לסינון."
+      : "אין חיישנים רשומים. רשמו את החיישן הראשון כדי להתחיל לנטר את הצומת.",
+  );
+  const isProblem = (sensor) => !sensor.healthy;
+  const hidden = sensors.filter(isProblem).length - shown.filter(isProblem).length;
+  $("hidden-problems").hidden = hidden === 0;
+  setText($("hidden-problems"), `הסינון מסתיר חיישנים לא תקינים: ${hidden}.`);
+}
+
+function renderStateButtons() {
+  const update = (button, [state]) => {
+    const count = sensors.filter((sensor) => matchesState(sensor, state)).length;
+    setText(button.querySelector("strong"), String(count));
+    button.setAttribute("aria-pressed", String(state === stateFilter));
+    const isProblem = state !== "ALL" && state !== "ONLINE";
+    button.classList.toggle("has-problems", isProblem && count > 0);
+  };
+  const create = ([state, label]) => {
+    const button = element("button", "", label);
+    button.type = "button";
+    button.append(element("strong"));
+    button.addEventListener("click", () => {
+      stateFilter = state;
+      renderSensors();
+    });
+    return button;
+  };
+  const states = Object.entries(STATE_FILTERS);
+  syncList($("states"), stateButtons, states, ([state]) => state, create, update);
+}
+
+/** The chosen type stays listed even if its last sensor was removed. */
+function renderTypes() {
+  const select = $("filter-type");
+  const types = new Set(sensors.map((sensor) => sensor.type));
+  const known = [...types].sort((a, b) => a.localeCompare(b, "he"));
+  if (select.value) types.add(select.value);
+  const wanted = [...types].sort((a, b) => a.localeCompare(b, "he"));
+  const listed = [...select.options].slice(1).map((option) => option.value);
+  if (JSON.stringify(wanted) === JSON.stringify(listed)) return;
+  const chosen = select.value;
+  select.replaceChildren(select.options[0], ...wanted.map((type) => new Option(type, type)));
+  select.value = chosen;
+  $("known-types").replaceChildren(...known.map((type) => new Option(type, type)));
+}
+
+function clearFilters() {
+  stateFilter = "ALL";
+  $("filter-type").value = "";
+  $("filter-name").value = "";
+  renderSensors();
+}
+
+$("filter-name").addEventListener("input", renderSensors);
+$("filter-type").addEventListener("change", renderSensors);
+$("sort").addEventListener("change", renderSensors);
+$("clear").addEventListener("click", clearFilters);
 
 // --- Alerts ---
 
@@ -241,7 +317,14 @@ function createAlert(alert) {
 
 function renderAlerts(alerts) {
   const waiting = alerts.filter((alert) => alert.needs_attention);
-  syncList($("alerts"), alertCards, waiting, (a) => a.id, createAlert, () => {});
+  const critical = new Set(sensors.filter((s) => s.is_critical).map((s) => s.sensor_id));
+  const update = (card, alert) =>
+    card.classList.toggle("emergency", critical.has(alert.sensor_id));
+  const criticalFirst = waiting.toSorted(
+    (a, b) => critical.has(b.sensor_id) - critical.has(a.sensor_id),
+  );
+  syncList($("alerts"), alertCards, criticalFirst, (a) => a.id, createAlert, update);
+  $("no-alerts").hidden = waiting.length > 0;
 }
 
 // --- History ---
@@ -257,14 +340,16 @@ async function refreshHistory(current) {
 }
 
 function createHistoryItem(record) {
-  const item = element("li", record.mode);
-  const time = new Date(record.decided_at).toLocaleString("he-IL");
+  const { mode, reason, decided_at: decidedAt } = record;
+  // A later failure of a regular sensor is not part of this change.
+  const item = element("li", decisionLevel(mode, reason, 0));
+  const time = new Date(decidedAt).toLocaleString("he-IL");
   item.append(
-    element("strong", "", record.mode === "SMART" ? "רמזור חכם" : "מצב חירום"),
-    element("span", "", REASONS[record.reason] ?? record.reason),
+    element("strong", "", mode === "SMART" ? "חזרה לפעולה לפי החיישנים" : "מעבר לטיימר"),
+    element("span", "", REASONS[reason] ?? reason),
     element("span", "", time),
   );
-  item.title = `${record.decided_at} (UTC)`;
+  item.title = `${decidedAt} (UTC)`;
   return item;
 }
 
@@ -332,7 +417,8 @@ function logOut(message = "") {
   historyAt = -Infinity;
   sessionStorage.removeItem(KEY_STORAGE);
   samples.clear();
-  renderSensors([]);
+  clearFilters();
+  receiveSensors([]);
   renderAlerts([]);
   $("history").replaceChildren();
   setText($("notice"), "");
@@ -362,14 +448,14 @@ $("logout").addEventListener("click", () => logOut());
 async function refresh() {
   const current = session;
   try {
-    const [newDecision, sensors, alerts] = await Promise.all([
+    const [newDecision, newSensors, alerts] = await Promise.all([
       call("GET", "/api/v1/junction/decision"),
       call("GET", "/api/v1/sensors/health"),
       call("GET", "/api/v1/alerts"),
     ]);
     if (current !== session) return;
     rememberDecision(newDecision);
-    renderSensors(sensors);
+    receiveSensors(newSensors);
     renderAlerts(alerts);
     renderSign();
     const system = await fetch("/health", { signal: AbortSignal.timeout(TIMEOUT_MS) });

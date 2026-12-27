@@ -78,6 +78,7 @@ class JunctionService:
             self._latest.unhealthy_sensor_ids,
             self._latest.decided_at,
             valid_for_s=remaining,
+            smart_in_s=self._controller.smart_in_s(self._clock.monotonic()),
         )
 
     async def history(self, limit: int) -> list[DecisionRecord]:

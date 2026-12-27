@@ -52,6 +52,8 @@ class CurrentDecision(DecisionRecord):
     """A traffic light controller must fall back by itself after `valid_for_s`."""
 
     valid_for_s: float
+    # Time left until SMART if nothing fails, or None if it is not counting.
+    smart_in_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,12 @@ class JunctionController:
             healthy_ratio = (len(sensors) - len(unhealthy)) / len(sensors)
             self._try_to_recover(healthy_ratio, now)
         return Decision(self._mode, self._calm_reason(), unhealthy)
+
+    def smart_in_s(self, now: float) -> float | None:
+        """Time left in the hold period, or None if it is not running."""
+        if self._mode is Mode.SMART or self._healthy_since is None:
+            return None
+        return max(0.0, self._healthy_since + self._policy.recovery_hold_s - now)
 
     def _distrust_unobserved_time(self, now: float) -> None:
         """After a stalled loop nobody knows what happened, so start over."""
