@@ -1,0 +1,160 @@
+<div dir="rtl">
+
+# Edge Watchdog & Telemetry Health
+
+שרת שיושב בצומת חכם, מקבל דופק ממצלמות וחיישנים, ומחליט בכל שנייה אם אפשר לסמוך על הרמזור החכם:
+
+- `SMART`: החיישנים אמינים.
+- `FIXED_TIME`: מצב חירום בטוח, רמזור לפי טיימר רגיל.
+
+בכל ספק נבחר `FIXED_TIME`.
+
+## התקנה
+
+דרוש Python 3.13 ומעלה.
+
+</div>
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev]"
+```
+
+<div dir="rtl">
+
+יצירת קובץ `.env` עם שני מפתחות אקראיים (דורס `.env` קיים):
+
+</div>
+
+```powershell
+.venv\Scripts\python -c "import secrets; [print(f'WATCHDOG_{n}_API_KEY={secrets.token_urlsafe(32)}') for n in ('ADMIN', 'SENSOR')]" | Set-Content .env
+```
+
+<div dir="rtl">
+
+## הרצה
+
+</div>
+
+```powershell
+.venv\Scripts\python -m uvicorn app.main:create_app --factory
+```
+
+<div dir="rtl">
+
+התיעוד האינטראקטיבי נמצא ב-http://127.0.0.1:8000/docs. לוחצים על Authorize ומדביקים מפתח מ-`.env`.
+
+## הדגמה
+
+כשהשרת רץ, בחלון שני:
+
+</div>
+
+```powershell
+.venv\Scripts\python scripts\simulator.py critical
+```
+
+<div dir="rtl">
+
+הסימולטור רושם 10 חיישנים זמניים (אחד קריטי), מחכה ל-`SMART`, יוצר תקלה, מתקן אותה ומסיר את החיישנים. עם הספים הרגילים זה לוקח כ-2.5 דקות, ו-`flapping` יותר.
+
+| תרחיש | מה קורה | תוצאה |
+|---|---|---|
+| `healthy` | הכול תקין | `SMART` |
+| `disconnect` | 3 חיישנים רגילים שותקים | `SMART` |
+| `majority` | 5 חיישנים רגילים שותקים | `FIXED_TIME` |
+| `critical` | החיישן הקריטי שותק | `FIXED_TIME` |
+| `flapping` | כבל רופף בחיישן הקריטי | `FIXED_TIME` |
+| `fault` | מצלמה מקולקלת שעדיין שולחת דופק | `FIXED_TIME` והתראה |
+
+להדגמה מהירה, מוסיפים ל-`.env` ומפעילים מחדש את השרת:
+
+</div>
+
+```text
+WATCHDOG_STALE_AFTER_S=2
+WATCHDOG_RECOVERY_HOLD_S=5
+WATCHDOG_FLAP_WINDOW_S=15
+```
+
+<div dir="rtl">
+
+## איך מתקבלת החלטה
+
+| מצב חיישן | תנאי |
+|---|---|
+| `UNKNOWN` | עוד לא שלח דופק מאז שהשרת עלה |
+| `ONLINE` | דופק ב-5 השניות האחרונות. המצב התקין היחיד |
+| `STALE` | אין דופק מעל 5 שניות |
+| `FLAPPING` | 4 ניתוקים וחיבורים בתוך דקה |
+| `FAULTY` | שולח דופק ומדווח על תקלה |
+
+- **לחירום:** מיד, כשחיישן קריטי אחד לא תקין, או 50% מכלל החיישנים.
+- **בחזרה:** אחרי 60 שניות רצופות שבהן כל הקריטיים תקינים, וגם לפחות 70% מהכול.
+- **זמן:** משכי זמן נמדדים בשעון מונוטוני, ולכן שינוי בשעון המחשב לא משפיע על ההחלטה.
+
+## API
+
+המפתח נשלח בכותרת `X-API-Key`.
+
+| נתיב | מפתח |
+|---|---|
+| `POST /api/v1/sensors` | ניהול |
+| `DELETE /api/v1/sensors/{id}` | ניהול |
+| `POST /api/v1/sensors/{id}/heartbeats` | חיישנים |
+| `GET /api/v1/sensors/health` | אחד מהם |
+| `GET /api/v1/alerts` | אחד מהם |
+| `POST /api/v1/alerts/{id}/acknowledge` | ניהול |
+| `GET /api/v1/junction/decision` | אחד מהם |
+| `GET /api/v1/junction/decisions` | אחד מהם |
+| `GET /health` | ללא |
+
+כל החלטה כוללת `valid_for_seconds`. **בקר הרמזור חייב לעבור לבד לטיימר אם לא הגיעה החלטה חדשה בזמן הזה**, כי שרת שנפל לא יכול להודיע על כך.
+
+אישור התראה (Acknowledge) רק משתיק אותה. החיישן נשאר לא תקין עד שהוא מתאושש.
+
+## מבנה
+
+מונולית מודולרי בשיטת Ports & Adapters:
+
+</div>
+
+```text
+app/
+  modules/
+    telemetry/    sensor registry, heartbeats, rate limit
+    health/       sensor states
+    alerts/       fault alerts and acknowledgement
+    junction/     SMART / FIXED_TIME
+  watchdog/       evaluation loop
+  shared/         clock, database, history writer, API keys
+  container.py    connects services to adapters
+```
+
+<div dir="rtl">
+
+בכל מודול: `domain.py` (כללים), `ports.py` (ממשקים), `service.py` (תרחישי שימוש) ו-`adapters/` (API ו-SQLite). `tests/unit/test_architecture.py` נכשל אם שכבה חורגת מהכללים.
+
+## בדיקות
+
+</div>
+
+```powershell
+.venv\Scripts\python -m pytest
+```
+
+<div dir="rtl">
+
+## הגדרות
+
+כל הספים נמצאים ב-`app/config.py`, וכל אחד ניתן לשינוי ב-`.env` עם הקידומת `WATCHDOG_`. ערכים מסוכנים או סותרים מונעים מהשרת לעלות.
+
+## מגבלות
+
+- צומת אחד ותהליך uvicorn אחד. אין להפעיל עם `--workers`.
+- מחוץ למחשב המקומי חובה HTTPS, כי המפתח עובר ברשת כמו שהוא.
+- מפתח החיישנים משותף, ולכן חיישן שנפרץ יכול להתחזות לאחר.
+- מצלמה מקולקלת שמדווחת `OK` לא תזוהה.
+- ההיסטוריה נכתבת ברקע, ולכן קריסה יכולה לאבד את הרשומות האחרונות.
+
+</div>
