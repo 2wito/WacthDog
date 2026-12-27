@@ -91,22 +91,15 @@ class Api:
         self._admin = settings.admin_api_key.get_secret_value()
         self._sensor = settings.sensor_api_key.get_secret_value()
 
-    def register(self, sensor_id: str) -> None:
-        body = {
-            "id": sensor_id,
-            "type": "simulated",
-            "is_critical": sensor_id == CRITICAL,
-        }
+    def register(self, sensor_id: str, sensor_type: str, is_critical: bool) -> None:
+        body = {"id": sensor_id, "type": sensor_type, "is_critical": is_critical}
         self._call("POST", "/sensors", self._admin, body)
 
     def remove(self, sensor_id: str) -> None:
         self._call("DELETE", f"/sensors/{sensor_id}", self._admin)
 
-    def send(self, sensor_id: str, status: str) -> None:
-        body = {"status": status}
-        if status == "FAULT":
-            body["fault_code"] = "NO_IMAGE"
-        self._call("POST", f"/sensors/{sensor_id}/heartbeats", self._sensor, body)
+    def send(self, sensor_id: str, heartbeat: dict[str, Any]) -> None:
+        self._call("POST", f"/sensors/{sensor_id}/heartbeats", self._sensor, heartbeat)
 
     def acknowledge(self, alert_id: str) -> None:
         self._call("POST", f"/alerts/{alert_id}/acknowledge", self._admin)
@@ -146,7 +139,8 @@ class Simulation:
             for sensor_id in SENSOR_IDS:
                 status = behaviour(sensor_id, elapsed)
                 if status:
-                    self._api.send(sensor_id, status)
+                    fault = {"fault_code": "NO_IMAGE"} if status == "FAULT" else {}
+                    self._api.send(sensor_id, {"status": status} | fault)
             self._show_changes()
             if until_smart and self._mode == "SMART":
                 return
@@ -207,17 +201,18 @@ def simulate(
     return as_expected and simulation.mode == "SMART"
 
 
-def register_all(api: Api) -> None:
-    for sensor_id in SENSOR_IDS:
+def register_all(api: Api, sensors: list[tuple[str, str, bool]]) -> None:
+    """Each sensor is its id, its type and whether it is critical."""
+    for sensor in sensors:
         try:
-            api.register(sensor_id)
+            api.register(*sensor)
         except HTTPError as error:
             if error.code != 409:  # Left over from an interrupted run.
                 raise
 
 
-def remove_all(api: Api) -> None:
-    for sensor_id in SENSOR_IDS:
+def remove_all(api: Api, sensor_ids: list[str]) -> None:
+    for sensor_id in sensor_ids:
         try:
             api.remove(sensor_id)
         except HTTPError as error:
@@ -258,13 +253,13 @@ def main() -> int:
 
     api = Api(arguments.url, settings)
     try:
-        register_all(api)
+        register_all(api, [(id_, "simulated", id_ == CRITICAL) for id_ in SENSOR_IDS])
         try:
             scenario = scenarios[arguments.scenario]
             simulation = Simulation(api, acknowledge=not arguments.manual)
             succeeded = simulate(simulation, scenario, settings, arguments.seconds)
         finally:
-            remove_all(api)
+            remove_all(api, SENSOR_IDS)
     except HTTPError as error:
         print(f"The server answered {error.code} to {error.url}", file=sys.stderr)
         return 1
