@@ -116,6 +116,13 @@ Reason in `FIXED_TIME`: an active emergency cause wins, in spec order; otherwise
 - [ ] No `await` between reading the clock and updating live state, so a heartbeat and an evaluation cannot interleave
 - [ ] Implement: repository writes run through `asyncio.to_thread`; an `asyncio.Lock` covers register and remove
 
+**As built (use these in later tasks):**
+- `HistoryWriter` (`app/shared/history_writer.py`): `submit(operation, *args)`, `start()`, `async flush()`, `async stop(timeout_s)`, `is_healthy`, `lost_writes`. All history writes go through it.
+- `TelemetryService.ingest`, `HealthService.evaluate`, `JunctionService.evaluate/current` and `AlertService.acknowledge` are sync, so they cannot interleave on the event loop.
+- `Heartbeat` holds `fault: Fault | None` instead of a status. `Sensor` validates its id against `SENSOR_ID_PATTERN`.
+- An alert that resolved recently can still be acknowledged from memory (last 100), so `AlertRepository` needs only `save` and `list_open`.
+- `HeartbeatRepository.delete_before` and `ClockAnomalyRepository` are added in Task 6 and used in Task 8.
+
 ### Task 6: SQLite adapters
 
 **Files:** Create `app/shared/database.py`, `adapters/sqlite_repo.py` in each module, `tests/integration/test_sqlite.py`

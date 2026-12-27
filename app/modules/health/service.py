@@ -1,0 +1,53 @@
+from app.modules.health.domain import (
+    HealthPolicy,
+    SensorHealth,
+    SensorState,
+    StateChange,
+)
+from app.modules.health.ports import TransitionRepository
+from app.shared.clock import Clock
+from app.shared.history_writer import HistoryWriter
+from app.shared.status import ReportedStatus
+
+
+class HealthService:
+    def __init__(
+        self,
+        policy: HealthPolicy,
+        clock: Clock,
+        transitions: TransitionRepository,
+        writer: HistoryWriter,
+    ) -> None:
+        self._policy = policy
+        self._clock = clock
+        self._transitions = transitions
+        self._writer = writer
+        self._sensors: dict[str, SensorHealth] = {}
+        self._states: dict[str, SensorState] = {}
+
+    def track(self, sensor_id: str) -> None:
+        self._sensors[sensor_id] = SensorHealth(self._policy)
+        self._states[sensor_id] = SensorState.UNKNOWN
+
+    def untrack(self, sensor_id: str) -> None:
+        self._sensors.pop(sensor_id, None)
+        self._states.pop(sensor_id, None)
+
+    def record_heartbeat(
+        self, sensor_id: str, status: ReportedStatus, now: float
+    ) -> bool:
+        return self._sensors[sensor_id].record_heartbeat(now, status)
+
+    def evaluate(self) -> dict[str, SensorState]:
+        """Return the current state of every sensor and record what changed."""
+        now = self._clock.monotonic()
+        for sensor_id, sensor in self._sensors.items():
+            state = sensor.evaluate(now)
+            previous = self._states[sensor_id]
+            if state is not previous:
+                self._states[sensor_id] = state
+                change = StateChange(
+                    sensor_id, previous, state, self._clock.utc_now()
+                )
+                self._writer.submit(self._transitions.add, change)
+        return dict(self._states)

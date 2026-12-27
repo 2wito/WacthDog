@@ -1,0 +1,63 @@
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from app.shared.status import Fault
+from app.shared.validation import require_finite
+
+SENSOR_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
+MAX_TYPE_LENGTH = 64
+
+
+class SensorAlreadyExists(Exception):
+    pass
+
+
+class SensorNotFound(Exception):
+    pass
+
+
+class RateLimited(Exception):
+    def __init__(self, retry_after_s: float) -> None:
+        super().__init__(f"retry after {retry_after_s} seconds")
+        self.retry_after_s = retry_after_s
+
+
+@dataclass(frozen=True)
+class Sensor:
+    id: str
+    type: str
+    is_critical: bool = False
+
+    def __post_init__(self) -> None:
+        # The id is part of the URL, so only safe characters are allowed.
+        if not re.fullmatch(SENSOR_ID_PATTERN, self.id):
+            raise ValueError("sensor id must match " + SENSOR_ID_PATTERN)
+        if not self.type.strip() or len(self.type) > MAX_TYPE_LENGTH:
+            raise ValueError(f"sensor type must have 1 to {MAX_TYPE_LENGTH} characters")
+
+
+@dataclass(frozen=True)
+class Heartbeat:
+    """`received_at` is ours; `sent_at` is the sensor's claim, for diagnostics."""
+
+    sensor_id: str
+    received_at: datetime
+    fault: Fault | None = None
+    sent_at: datetime | None = None
+    metrics: dict[str, float] = field(default_factory=dict)
+
+
+def to_utc(time: datetime) -> datetime:
+    if time.utcoffset() is None:
+        raise ValueError("time must include a timezone")
+    try:
+        return time.astimezone(UTC)
+    except OverflowError as error:
+        raise ValueError("time is out of range") from error
+
+
+def check_metrics(metrics: dict[str, float]) -> dict[str, float]:
+    for name, value in metrics.items():
+        require_finite(value, name)
+    return dict(metrics)

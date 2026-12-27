@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 from app.shared.validation import require_finite, require_positive
@@ -34,6 +35,23 @@ class Decision:
     mode: Mode
     reason: Reason
     unhealthy_sensor_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DecisionRecord:
+    """A decision as stored in the history."""
+
+    mode: Mode
+    reason: Reason
+    unhealthy_sensor_ids: tuple[str, ...]
+    decided_at: datetime
+
+
+@dataclass(frozen=True)
+class CurrentDecision(DecisionRecord):
+    """A traffic light controller must fall back by itself after `valid_for_s`."""
+
+    valid_for_s: float
 
 
 @dataclass(frozen=True)

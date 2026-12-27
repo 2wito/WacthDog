@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 from app.shared.sliding_window import SlidingWindow
@@ -16,6 +17,14 @@ class SensorState(StrEnum):
     @property
     def is_healthy(self) -> bool:
         return self is SensorState.ONLINE
+
+
+@dataclass(frozen=True)
+class StateChange:
+    sensor_id: str
+    previous: SensorState
+    state: SensorState
+    changed_at: datetime
 
 
 @dataclass(frozen=True)
