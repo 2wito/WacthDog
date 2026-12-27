@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from app.modules.junction.domain import (
     CurrentDecision,
@@ -12,6 +13,7 @@ from app.modules.junction.ports import DecisionRepository, SensorViewSource
 from app.shared.clock import Clock
 from app.shared.history_writer import HistoryWriter
 
+logger = logging.getLogger(__name__)
 MAX_HISTORY = 1000
 
 
@@ -45,16 +47,28 @@ class JunctionService:
             self._clock.utc_now(),
         )
         if self._latest is None or self._latest.mode is not record.mode:
+            logger.warning("Junction mode: %s (%s)", record.mode, record.reason)
             self._writer.submit(self._repository.add, record)
         self._latest = record
         self._evaluated_at = now
         return decision
 
+    @property
+    def seconds_since_evaluation(self) -> float | None:
+        if self._latest is None:
+            return None
+        return self._clock.monotonic() - self._evaluated_at
+
+    @property
+    def is_stalled(self) -> bool:
+        age = self.seconds_since_evaluation
+        return age is None or age >= self._valid_for_s
+
     def current(self) -> CurrentDecision:
         """The latest decision, or FIXED_TIME if it is missing or too old."""
-        if self._latest is None:
+        age = self.seconds_since_evaluation
+        if self._latest is None or age is None:
             return self._safe_decision(Reason.STARTUP)
-        age = self._clock.monotonic() - self._evaluated_at
         remaining = self._valid_for_s - age
         if remaining <= 0:
             return self._safe_decision(Reason.WATCHDOG_STALLED)

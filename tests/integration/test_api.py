@@ -96,7 +96,12 @@ def test_health_is_public(client):
     response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {
+        "status": "ok",
+        "seconds_since_evaluation": 0.0,
+        "lost_writes": 0,
+        "clock_anomalies": 0,
+    }
 
 
 # --- Sensors ---
@@ -267,7 +272,7 @@ def test_decision_is_safe_by_default(client):
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {
         "mode": "FIXED_TIME",
-        "reason": "STARTUP",
+        "reason": "NO_SENSORS",
         "unhealthy_sensor_ids": [],
         "decided_at": "2026-01-01T00:00:00Z",
         "valid_for_seconds": 3.0,
@@ -275,7 +280,6 @@ def test_decision_is_safe_by_default(client):
 
 
 def test_decision_history(client):
-    client.app.state.container.junction.evaluate()
     client.portal.call(client.app.state.container.writer.flush)
 
     [record] = client.get("/api/v1/junction/decisions", headers=ADMIN).json()

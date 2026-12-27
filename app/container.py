@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta
 
 from app.config import Settings
 from app.modules.alerts.adapters.sqlite_repo import SqliteAlertRepository
@@ -19,6 +20,8 @@ from app.modules.telemetry.service import TelemetryService
 from app.shared.clock import Clock, TrustedClock
 from app.shared.database import Database
 from app.shared.history_writer import HistoryWriter
+from app.watchdog.runner import WatchdogRunner
+from app.watchdog.sqlite_repo import SqliteClockAnomalyRepository
 
 
 class Container:
@@ -28,6 +31,8 @@ class Container:
         self.clock = TrustedClock(source_clock, settings.clock_jump_threshold_s)
         self.writer = HistoryWriter()
         self.database = Database(settings.database_path)
+        self._heartbeats = SqliteHeartbeatRepository(self.database)
+        self._decisions = SqliteDecisionRepository(self.database)
         self.health = self._create_health(settings)
         self.alerts = AlertService(
             settings.fault_clear_after_s,
@@ -37,19 +42,31 @@ class Container:
         )
         self.telemetry = self._create_telemetry(settings)
         self.junction = self._create_junction(settings)
+        self.watchdog = self._create_watchdog(settings)
 
     async def start(self) -> None:
         try:
             await self.telemetry.load()
             await self.alerts.load({sensor.id for sensor in self.telemetry.sensors()})
+            last_recorded = await asyncio.to_thread(self._last_recorded_at)
         except Exception:
             self.database.close()
             raise
+        self.watchdog.check_startup_clock(last_recorded)
         self.writer.start()
+        self.watchdog.start()
 
     async def stop(self) -> None:
+        await self.watchdog.stop()
         await self.writer.stop()
         await asyncio.to_thread(self.database.close)
+
+    def _last_recorded_at(self) -> datetime | None:
+        times = (
+            self._heartbeats.last_recorded_at(),
+            self._decisions.last_recorded_at(),
+        )
+        return max((time for time in times if time is not None), default=None)
 
     def _create_health(self, settings: Settings) -> HealthService:
         policy = HealthPolicy(
@@ -64,7 +81,7 @@ class Container:
         return TelemetryService(
             self.clock,
             SqliteSensorRepository(self.database),
-            SqliteHeartbeatRepository(self.database),
+            self._heartbeats,
             self.writer,
             self.health,
             self.alerts,
@@ -84,7 +101,18 @@ class Container:
             JunctionController(policy),
             SensorHealthSource(self.telemetry, self.health),
             self.clock,
-            SqliteDecisionRepository(self.database),
+            self._decisions,
             self.writer,
             settings.decision_valid_for_s,
+        )
+
+    def _create_watchdog(self, settings: Settings) -> WatchdogRunner:
+        return WatchdogRunner(
+            self.clock,
+            self.junction,
+            SqliteClockAnomalyRepository(self.database),
+            self._heartbeats,
+            self.writer,
+            settings.evaluation_interval_s,
+            timedelta(days=settings.heartbeat_retention_days),
         )

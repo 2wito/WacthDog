@@ -154,6 +154,8 @@ Reason in `FIXED_TIME`: an active emergency cause wins, in spec order; otherwise
 - [ ] Tests: silence moves the junction to `FIXED_TIME` through ticks alone; an exception in one tick does not stop the next; a one-hour clock jump does not change mode and is recorded; a stalled loop shows `degraded` and `FIXED_TIME`; shutdown leaves no running task
 - [ ] Implement
 
+**As built:** `WatchdogRunner.tick()` is sync and evaluates the junction before anything else. In E2E tests, move `FakeClock` and call `tick()` on the server's event loop, as `Server.run` does in `tests/integration/test_watchdog.py`.
+
 ### Task 9: Simulator, E2E, README
 
 **Files:** Create `scripts/simulator.py`, `tests/e2e/test_failure_scenarios.py`, `README.md`

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app import system_api
 from app.config import Settings
 from app.container import Container
 from app.error_handlers import add_error_handlers
@@ -50,7 +51,8 @@ def _add_routes(app: FastAPI, container: Container, settings: Settings) -> None:
     )
     app.include_router(alerts_api.create_router(container.alerts, keys))
     app.include_router(junction_api.create_router(container.junction, keys))
-
-    @app.get("/health", tags=["system"])
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    app.include_router(
+        system_api.create_router(
+            container.junction, container.writer, container.watchdog
+        )
+    )
