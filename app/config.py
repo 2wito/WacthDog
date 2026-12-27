@@ -1,17 +1,42 @@
 from typing import Annotated, Self
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Seconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 Ratio = Annotated[float, Field(gt=0, le=1)]
 PositiveInt = Annotated[int, Field(gt=0)]
+MIN_API_KEY_LENGTH = 32
+
+
+def _check_api_key(key: SecretStr) -> SecretStr:
+    value = key.get_secret_value()
+    has_only_visible_ascii = all("!" <= character <= "~" for character in value)
+    if len(value) < MIN_API_KEY_LENGTH or not has_only_visible_ascii:
+        raise ValueError(
+            f"must have at least {MIN_API_KEY_LENGTH} visible ASCII characters"
+        )
+    return key
+
+
+ApiKey = Annotated[SecretStr, AfterValidator(_check_api_key)]
 
 
 class Settings(BaseSettings):
-    """Safety thresholds. Override with WATCHDOG_* environment variables."""
+    """Read from WATCHDOG_* environment variables or a .env file.
 
-    model_config = SettingsConfigDict(env_prefix="WATCHDOG_", frozen=True)
+    The API keys have no default, so the server cannot start unprotected.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="WATCHDOG_",
+        env_file=".env",
+        frozen=True,
+        hide_input_in_errors=True,
+    )
+
+    admin_api_key: ApiKey
+    sensor_api_key: ApiKey
 
     database_path: str = Field(default="watchdog.db", min_length=1)
 
@@ -28,6 +53,12 @@ class Settings(BaseSettings):
     fault_clear_after_s: Seconds = 60.0
     rate_limit_heartbeats: PositiveInt = 10
     rate_limit_window_s: Seconds = 1.0
+
+    @model_validator(mode="after")
+    def _keys_differ(self) -> Self:
+        if self.admin_api_key == self.sensor_api_key:
+            raise ValueError("admin_api_key and sensor_api_key must differ")
+        return self
 
     @model_validator(mode="after")
     def _values_work_together(self) -> Self:

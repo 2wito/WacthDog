@@ -9,6 +9,11 @@ import pytest
 ROOT = Path(__file__).parents[2]
 APP = ROOT / "app"
 FRAMEWORKS = {"fastapi", "pydantic", "pydantic_settings", "sqlite3", "starlette"}
+INFRASTRUCTURE = {
+    "app.shared.api_security",
+    "app.shared.body_limit",
+    "app.shared.database",
+}
 CORE = sorted(
     path
     for path in APP.glob("modules/*/*.py")
@@ -50,7 +55,7 @@ def test_core_uses_only_its_own_module_and_shared(path):
 
     assert not {name.split(".")[0] for name in imported} & FRAMEWORKS
     assert not [name for name in imported if ".adapters" in name]
-    assert "app.shared.database" not in imported
+    assert not imported & INFRASTRUCTURE
     assert not [
         name
         for name in imported

@@ -1,17 +1,56 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.config import Settings
+from app.container import Container
+from app.error_handlers import add_error_handlers
+from app.modules.alerts.adapters import api as alerts_api
+from app.modules.health.adapters import api as health_api
+from app.modules.junction.adapters import api as junction_api
+from app.modules.telemetry.adapters import api as telemetry_api
+from app.shared.api_security import ApiKeys
+from app.shared.body_limit import BodyLimitMiddleware
+from app.shared.clock import Clock
+from app.shared.system_clock import SystemClock
+
+MAX_BODY_BYTES = 16 * 1024
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    app = FastAPI(title="Edge Watchdog & Telemetry Health")
-    app.state.settings = settings or Settings()
+def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
+    """Run with: uvicorn app.main:create_app --factory"""
+    settings = settings or Settings()  # type: ignore[call-arg]
+    container = Container(settings, clock or SystemClock())
 
-    @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        await container.start()
+        try:
+            yield
+        finally:
+            await container.stop()
 
+    app = FastAPI(title="Edge Watchdog & Telemetry Health", lifespan=lifespan)
+    app.state.container = container
+    app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
+    add_error_handlers(app)
+    _add_routes(app, container, settings)
     return app
 
 
-app = create_app()
+def _add_routes(app: FastAPI, container: Container, settings: Settings) -> None:
+    keys = ApiKeys(
+        admin=settings.admin_api_key.get_secret_value(),
+        sensor=settings.sensor_api_key.get_secret_value(),
+    )
+    app.include_router(telemetry_api.create_router(container.telemetry, keys))
+    app.include_router(
+        health_api.create_router(container.telemetry, container.health, keys)
+    )
+    app.include_router(alerts_api.create_router(container.alerts, keys))
+    app.include_router(junction_api.create_router(container.junction, keys))
+
+    @app.get("/health", tags=["system"])
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}

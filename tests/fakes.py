@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+from app.config import Settings
 from app.shared.errors import StorageUnavailable
 
 
@@ -66,3 +67,13 @@ class FakeDecisionRepository(FakeStorage):
     def list_recent(self, limit: int) -> list:
         self._check()
         return self.rows[::-1][:limit]
+
+
+ADMIN_KEY = "test-admin-key-0123456789-abcdefgh"
+SENSOR_KEY = "test-sensor-key-0123456789-abcdefg"
+
+
+def make_settings(**overrides) -> Settings:
+    """Settings that ignore the developer's own .env file."""
+    keys = {"admin_api_key": ADMIN_KEY, "sensor_api_key": SENSOR_KEY}
+    return Settings(_env_file=None, **(keys | overrides))

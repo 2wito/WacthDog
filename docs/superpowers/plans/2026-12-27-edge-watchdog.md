@@ -143,6 +143,8 @@ Reason in `FIXED_TIME`: an active emergency cause wins, in spec order; otherwise
 - [ ] Tests: status codes 201, 202, 204, 404, 409, 422 and 503; naive `sent_at` rejected, `+02:00` stored as UTC; decision response has `mode`, `reason`, `unhealthy_sensor_ids`, `decided_at`, `valid_for_seconds`; the three Task 7 Review Focus lines; 429 has `Retry-After`; alerts can be listed and acknowledged, also twice; every endpoint is `async def` (a sync one would run in a thread and race with live state); every endpoint has a response model
 - [ ] Implement
 
+**As built:** run with `uvicorn app.main:create_app --factory`; there is no module-level `app`. API keys are in `app/shared/api_security.py`, and tests get valid settings from `tests.fakes.make_settings`. Each module has `create_router(service, keys)`. `/health` stays public, so Task 8 must not put sensor details in it.
+
 ### Task 8: Watchdog loop
 
 **Files:** Create `app/watchdog/runner.py`, `tests/integration/test_watchdog.py`; modify `app/container.py`, `app/main.py`
