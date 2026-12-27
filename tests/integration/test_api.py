@@ -81,6 +81,26 @@ def test_both_keys_can_read(client, path, headers):
     assert client.get(path, headers=headers).status_code == 200
 
 
+@pytest.mark.parametrize("headers", [{}, {"X-API-Key": "anything"}, SENSOR])
+def test_open_access_allows_everyone_when_enabled(tmp_path, headers, caplog):
+    database = str(tmp_path / "test.db")
+    settings = make_settings(database_path=database, open_access=True)
+    with TestClient(create_app(settings, FakeClock(START))) as client:
+        for method, path in READ_ROUTES:
+            assert client.request(method, path, headers=headers).status_code == 200
+        created = client.post("/api/v1/sensors", json=CAMERA, headers=headers)
+        assert created.status_code == 201
+        accepted = client.post(HEARTBEATS, json={"status": "OK"}, headers=headers)
+        assert accepted.status_code == 202
+        removed = client.delete("/api/v1/sensors/cam-1", headers=headers)
+        assert removed.status_code == 204
+    assert "OPEN ACCESS" in caplog.text
+
+
+def test_open_access_is_off_by_default():
+    assert make_settings().open_access is False
+
+
 def test_no_route_was_left_unprotected(client):
     unprotected = {
         path

@@ -37,6 +37,8 @@ class Settings(BaseSettings):
 
     admin_api_key: ApiKey
     sensor_api_key: ApiKey
+    # For local demos only: every request is allowed, with any key or none.
+    open_access: bool = False
 
     database_path: str = Field(default="watchdog.db", min_length=1)
 

@@ -42,7 +42,11 @@ python -m venv .venv
 
 <div dir="rtl">
 
+**מסך הניטור** נמצא ב-http://127.0.0.1:8000. נכנסים עם מפתח הניהול מ-`.env`. מפתח החיישנים מאפשר צפייה בלבד. אם המסך לא מקבל תשובה מהשרת, הוא מפסיק להציג את המצב האחרון ומודיע שאין מידע עדכני.
+
 התיעוד האינטראקטיבי נמצא ב-http://127.0.0.1:8000/docs. לוחצים על Authorize ומדביקים מפתח מ-`.env`.
+
+להדגמה מקומית אפשר לוותר על המפתחות עם `WATCHDOG_OPEN_ACCESS=true` ב-`.env`. אז כל בקשה מתקבלת, ולכן אין להשתמש בזה בשרת שנגיש מהרשת.
 
 ## הדגמה
 
@@ -66,6 +70,8 @@ python -m venv .venv
 | `critical` | החיישן הקריטי שותק | `FIXED_TIME` |
 | `flapping` | כבל רופף בחיישן הקריטי | `FIXED_TIME` |
 | `fault` | מצלמה מקולקלת שעדיין שולחת דופק | `FIXED_TIME` והתראה |
+
+כדי לאשר את ההתראה בעצמכם במסך הניטור, מריצים `fault --manual --seconds 60`.
 
 להדגמה מהירה, מוסיפים ל-`.env` ומפעילים מחדש את השרת:
 
@@ -127,6 +133,7 @@ app/
     alerts/       fault alerts and acknowledgement
     junction/     SMART / FIXED_TIME
   watchdog/       evaluation loop
+  ui/             monitoring page, no external resources
   shared/         clock, database, history writer, API keys
   container.py    connects services to adapters
 ```

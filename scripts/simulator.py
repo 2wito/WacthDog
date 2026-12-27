@@ -126,8 +126,10 @@ class Api:
 
 
 class Simulation:
-    def __init__(self, api: Api) -> None:
+    def __init__(self, api: Api, acknowledge: bool) -> None:
         self._api = api
+        self._acknowledge = acknowledge
+        self._seen_alerts: set[str] = set()
         self._started = time.monotonic()
         self._mode = ""
         self._reason = ""
@@ -174,17 +176,22 @@ class Simulation:
 
     def _handle_alerts(self) -> None:
         for alert in self._api.read("/alerts"):
-            if alert["needs_attention"] and alert["sensor_id"] in SENSOR_IDS:
+            is_new = alert["id"] not in self._seen_alerts
+            if is_new and alert["needs_attention"] and alert["sensor_id"] in SENSOR_IDS:
+                self._seen_alerts.add(alert["id"])
                 name = f"{alert['fault_code']} on {alert['sensor_id']}"
                 self.say(f"ALERT {name}")
+                if not self._acknowledge:
+                    continue
                 self._api.acknowledge(alert["id"])
                 self.say(f"ACKNOWLEDGED {name}: silenced, but still broken")
 
 
-def simulate(api: Api, scenario: Scenario, settings: Settings, seconds: float) -> bool:
+def simulate(
+    simulation: Simulation, scenario: Scenario, settings: Settings, seconds: float
+) -> bool:
     # Flapping sensors need the whole window to calm down before the hold time.
     patience = settings.recovery_hold_s + settings.flap_window_s + 30
-    simulation = Simulation(api)
     simulation.say("All sensors start sending")
     simulation.run(all_healthy, patience, until_smart=True)
     if simulation.mode != "SMART":
@@ -242,6 +249,11 @@ def main() -> int:
         default=settings.stale_after_s * 4 + 5,
         help="how long the failure lasts (default: %(default)s)",
     )
+    parser.add_argument(
+        "--manual",
+        action="store_true",
+        help="leave alerts for you to acknowledge on the monitoring page",
+    )
     arguments = parser.parse_args()
 
     api = Api(arguments.url, settings)
@@ -249,7 +261,8 @@ def main() -> int:
         register_all(api)
         try:
             scenario = scenarios[arguments.scenario]
-            succeeded = simulate(api, scenario, settings, arguments.seconds)
+            simulation = Simulation(api, acknowledge=not arguments.manual)
+            succeeded = simulate(simulation, scenario, settings, arguments.seconds)
         finally:
             remove_all(api)
     except HTTPError as error:

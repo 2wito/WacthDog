@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -15,7 +16,9 @@ from app.shared.api_security import ApiKeys
 from app.shared.body_limit import BodyLimitMiddleware
 from app.shared.clock import Clock
 from app.shared.system_clock import SystemClock
+from app.ui import router as ui
 
+logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 16 * 1024
 
 
@@ -44,7 +47,11 @@ def _add_routes(app: FastAPI, container: Container, settings: Settings) -> None:
     keys = ApiKeys(
         admin=settings.admin_api_key.get_secret_value(),
         sensor=settings.sensor_api_key.get_secret_value(),
+        open_access=settings.open_access,
     )
+    if settings.open_access:
+        logger.warning("OPEN ACCESS: API keys are not checked, for local use only")
+    app.include_router(ui.create_router())
     app.include_router(telemetry_api.create_router(container.telemetry, keys))
     app.include_router(
         health_api.create_router(container.telemetry, container.health, keys)
