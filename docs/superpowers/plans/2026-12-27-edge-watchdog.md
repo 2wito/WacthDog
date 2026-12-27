@@ -88,7 +88,7 @@ Run tests with `.venv\Scripts\python -m pytest`. Each task: write the listed tes
 **Produces:**
 - `Mode`: `SMART`, `FIXED_TIME`; `Reason`: the seven values in spec section 6
 - `SensorView(sensor_id: str, is_critical: bool, healthy: bool)`
-- `JunctionPolicy(emergency_unhealthy_ratio, recovery_healthy_ratio, recovery_hold_s)`
+- `JunctionPolicy(emergency_unhealthy_ratio, recovery_healthy_ratio, recovery_hold_s, max_evaluation_gap_s)`; pass `decision_valid_for_s` as the last one
 - `Decision(mode: Mode, reason: Reason, unhealthy_sensor_ids: tuple[str, ...])`
 - `JunctionController(policy)`: `evaluate(sensors: Sequence[SensorView], now: float) -> Decision`
 
